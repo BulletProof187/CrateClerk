@@ -1,0 +1,11 @@
+1.0.0
+
+First release of the CrateClerk supply desk for WoW: Forever.
+
+- Crates, Writs, Receipts, and Plan and buy tabs, with Skip ticks, Clear skips, column sorting, and a live name filter on the first three tabs
+- Writ rows show item missing, ready to hand in, and turned in today; Alt-click marks turned in today; Ready: +N rep footer
+- Prices: TradeSkillMaster, else Auctionator, else a saved native AH scan
+- Shift-click: TSM Shopping under TSM; item link / AH search under Auctionator or native
+- Fill crate and Stamp receipt; optional crate hand-in
+- Plan and buy toward Favor or reputation; Buy items for writs (+dupes); Proceed/Buy under Auctionator/native
+- Options scale slider; /clerk and /crateclerk
