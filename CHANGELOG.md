@@ -1,10 +1,11 @@
-# Changelog
+﻿# Changelog
 
 ## 1.0.0
 
 - First release of the CrateClerk supply desk.
 - Crates, Writs, Receipts, and Plan and buy tabs, with Skip ticks, Clear skips, and column sorting.
 - Live name filter above Crates, Writs, and Receipts (`Filter by name or related items`).
+- Active bottom tab uses a lighter face, gold label, and thicker gold underline.
 - Writ rows show short, ready, and turned-in-today. Alt-click marks a writ turned in today. The Writs footer shows `Ready: +N rep`.
 - Shift-click fills the TSM Shopping search box. Prices use TSM first, then Auctionator, then a saved native AH scan.
 - Fill crate and Stamp receipt buttons, crate hand-in, and Plan and buy (TSM Shopping / confirm Buy window).
