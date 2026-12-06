@@ -10,7 +10,7 @@ The bottom tabs are Crates, Writs, Receipts, and Plan and buy. On Crates, Writs,
 
 Empty-crate price is always part of the cost, and crates above your level stay on the list. The Fill crate and Stamp receipt buttons use what you are holding. Options has the TSM price, item tooltips, and a scale slider for the whole window. Crate hand-in runs unless you hold Shift.
 
-Plan and buy builds a Favor or reputation shopping list. Under TSM: Search all in TSM and optional Restock / move from bank. Under Auctionator or native AH: Proceed/Buy purchases the current list line through the auction house. Clear empties the plan table. Ignore bags / Ignore bank control whether stock in bags or bank reduces what you still need. Buy items for writs (+dupes) fills the list with materials for owned ready writs (then use Proceed/Buy); bank pulls show when bags are short.
+Plan and buy builds a Favor or reputation shopping list. Under TSM: Search all in TSM and optional Restock / move from bank. Under Auctionator or native AH: Proceed/Buy purchases the current list line through the auction house. Clear empties the plan table. Ignore bags / Ignore bank control whether stock in bags or bank reduces what you still need. Buy items for writs (+dupes) fills the list with materials for owned ready writs (then use Proceed/Buy). Bank stock shows in Have as N* or bags+bank* (* = have in bank).
 
 Saved variables: CrateClerkDB
 Optional: TradeSkillMaster, Auctionator
