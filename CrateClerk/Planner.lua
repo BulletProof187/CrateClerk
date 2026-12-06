@@ -876,9 +876,7 @@ local function BuildSheet(parent)
         bar:SetMinMaxValues(0, 0)
         bar:SetValueStep(16)
         bar:SetValue(0)
-        bar:Show()
-        if bar.ScrollUpButton then bar.ScrollUpButton:Show() end
-        if bar.ScrollDownButton then bar.ScrollDownButton:Show() end
+        bar:Hide()
         bar:SetScript("OnValueChanged", function(self, value)
             scroll:SetVerticalScroll(value or 0)
         end)
@@ -1349,7 +1347,22 @@ watch:SetScript("OnEvent", function(_, event, ...)
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         if RefreshBuy then RefreshBuy() end
         if ns.UpdateNativeScanUI then ns.UpdateNativeScanUI() end
-        if event == "AUCTION_HOUSE_CLOSED" then
+        if event == "AUCTION_HOUSE_SHOW" then
+            -- Existing plan list: refresh live Listed prices as soon as the AH opens.
+            if plan and not survey.on and buy.phase == "idle" then
+                local needs = false
+                for _, line in ipairs(plan.lines) do
+                    if line.buy > 0 then
+                        needs = true
+                        break
+                    end
+                end
+                if needs then
+                    Status("Checking the auction house for the current list...")
+                    StartSurvey()
+                end
+            end
+        else
             survey.on = false
             ResetBuy()
         end
