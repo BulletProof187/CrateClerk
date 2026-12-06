@@ -787,20 +787,24 @@ local function PaintTabs(frame)
             tab.sheet:SetPoint("TOPLEFT", 4, 0)
             tab.sheet:SetPoint("BOTTOMRIGHT", -4, 2)
             tab.rule = tab:CreateTexture(nil, "BORDER")
-            tab.rule:SetHeight(1)
             tab.rule:SetPoint("BOTTOMLEFT", tab.sheet, "BOTTOMLEFT", 0, 0)
             tab.rule:SetPoint("BOTTOMRIGHT", tab.sheet, "BOTTOMRIGHT", 0, 0)
             tab.rule:SetColorTexture(0.77, 0.63, 0.35, 1)
         end
-        if i == selected then
-            tab.sheet:SetColorTexture(0.071, 0.075, 0.090, 1)
-        else
-            tab.sheet:SetColorTexture(0.078, 0.078, 0.094, 1)
-        end
-        tab.sheet:Show()
-        tab.rule:Show()
         local text = tab.GetFontString and tab:GetFontString()
         ns.UseQuestFont(text, 11)
+        if i == selected then
+            -- Lighter face + gold label + thicker gold underline.
+            tab.sheet:SetColorTexture(0.110, 0.114, 0.149, 1)
+            tab.rule:SetHeight(3)
+            tab.rule:Show()
+            if text then text:SetTextColor(1, 0.82, 0) end
+        else
+            tab.sheet:SetColorTexture(0.047, 0.047, 0.063, 1)
+            tab.rule:Hide()
+            if text then text:SetTextColor(0.55, 0.55, 0.60) end
+        end
+        tab.sheet:Show()
     end
 end
 
