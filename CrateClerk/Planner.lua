@@ -894,16 +894,19 @@ local function BuildSheet(parent)
             bar:SetMinMaxValues(0, range)
             if range <= 0 then
                 bar:SetValue(0)
+                scroll:SetVerticalScroll(0)
+                bar:Hide()
             else
                 bar:SetValue(min(bar:GetValue() or 0, range))
+                bar:Show()
             end
-            bar:Show()
         end
         scroll:HookScript("OnScrollRangeChanged", SyncBar)
         scroll:HookScript("OnVerticalScroll", function(_, offset)
             local cur = bar:GetValue() or 0
             if abs(cur - (offset or 0)) > 0.5 then bar:SetValue(offset or 0) end
         end)
+        bar:Hide()
         scroll.scrollBar, scroll.SyncBar = bar, SyncBar
         hold.scroll, hold.scrollBar = scroll, bar
         return hold, scroll
