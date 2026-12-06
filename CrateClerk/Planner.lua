@@ -864,6 +864,7 @@ local function BuildSheet(parent)
     local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 16, -130)
     scroll:SetPoint("BOTTOMRIGHT", -28, 148)
+    if scroll.SetClipsChildren then scroll:SetClipsChildren(true) end
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(720, 1)
     scroll:SetScrollChild(content)
@@ -915,13 +916,24 @@ local function BuildSheet(parent)
         panel.rows[i] = row
     end
     panel.content = content
-    panel.steps = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.steps:SetPoint("BOTTOMLEFT", 16, 58)
-    panel.steps:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
-    panel.steps:SetHeight(80)
-    panel.steps:SetJustifyH("LEFT")
-    panel.steps:SetJustifyV("TOP")
-    ns.UseQuestFont(panel.steps, 11)
+    -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
+    -- past the window border or up into the item list.
+    local stepsScroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    stepsScroll:SetPoint("BOTTOMLEFT", 16, 58)
+    stepsScroll:SetPoint("BOTTOMRIGHT", -28, 58)
+    stepsScroll:SetHeight(80)
+    if stepsScroll.SetClipsChildren then stepsScroll:SetClipsChildren(true) end
+    local stepsChild = CreateFrame("Frame", nil, stepsScroll)
+    stepsChild:SetSize(680, 1)
+    stepsScroll:SetScrollChild(stepsChild)
+    local steps = stepsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    steps:SetPoint("TOPLEFT", 0, 0)
+    steps:SetJustifyH("LEFT")
+    steps:SetJustifyV("TOP")
+    if steps.SetWordWrap then steps:SetWordWrap(true) end
+    if steps.SetNonSpaceWrap then steps:SetNonSpaceWrap(true) end
+    ns.UseQuestFont(steps, 11)
+    panel.steps, panel.stepsScroll, panel.stepsChild = steps, stepsScroll, stepsChild
     panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     panel.total:SetPoint("BOTTOMLEFT", 16, 36)
     ns.UseQuestFont(panel.total, 12)
@@ -1100,6 +1112,14 @@ local function BuildSheet(parent)
             self.steps:SetText(text ~= "" and text or "Nothing to buy.")
             self.total:SetText(format("Estimate: %s%s", ns.Coins(plan.total),
                 plan.scanned and ("    Listed now: " .. ns.Coins(plan.liveTotal)) or ""))
+        end
+        if self.stepsScroll and self.stepsChild then
+            local width = max((self.stepsScroll:GetWidth() or 680) - 6, 120)
+            self.steps:SetWidth(width)
+            self.stepsChild:SetWidth(width)
+            local height = self.steps:GetStringHeight() or 0
+            self.stepsChild:SetHeight(max(height + 2, 1))
+            self.stepsScroll:SetVerticalScroll(0)
         end
         RefreshBuy()
     end
