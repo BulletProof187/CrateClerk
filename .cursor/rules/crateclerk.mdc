@@ -1,0 +1,22 @@
+---
+description: CrateClerk is a standalone WoW Forever addon with its own data and saved variables
+alwaysApply: true
+---
+
+# CrateClerk
+
+Standalone addon on WoW Forever (Interface 16001). The addon lives in the `CrateClerk` folder. Apply these on every change.
+
+- Call WoW Forever (client 1.60.1) APIs. When `GetItemInfo` exists, use it; otherwise use `C_Item.GetItemInfo`.
+- Do not depend on RubiCrates. No `## Dependencies: RubiCrates`, no `_G.RubiCratesNS`, and no `RubiCratesDB`.
+- Persist this addon's data only in `CrateClerkDB`, declared as `## SavedVariables: CrateClerkDB`.
+- Optional dependencies are TradeSkillMaster and Auctionator. Prices use TSM first, then Auctionator's latest scan, then CrateClerk's saved native AH scan.
+- Shift-click fills the TSM Shopping search box when TSM is the book. Under Auctionator/native it links the item (AH search if open). It does not print a shopping list to chat.
+
+```lua
+-- BAD: writes into another addon's saved table
+RubiCratesDB.skip[page][key] = true
+
+-- GOOD: this addon's own saved table
+CrateClerkDB.skip[page][key] = true
+```

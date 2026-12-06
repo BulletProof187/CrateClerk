@@ -1,0 +1,231 @@
+-- Saved data, slash commands, and login events.
+local ADDON, ns = ...
+
+local DEFAULT_SOURCE = "dbrecent"
+
+local function Fresh()
+    return {
+        priceSource = DEFAULT_SOURCE,
+        tipReward = true,
+        tipPrices = false,
+        tipMath = false,
+        listedOnly = true,
+        page = "crates",
+        goal = 100,
+        goalKind = "favor",
+        planWrits = true,
+        planReceipts = true,
+        planBalance = true,
+        planIgnoreBags = true,
+        planIgnoreBank = false,
+        planWritDupes = false,
+        planRestock = false,
+        nativePrices = {},
+        nativeScanDone = false,
+        nativeScanAt = 0,
+        nativeReplicateAt = 0,
+        autoHandIn = true,
+        legacyRep = false,
+        scale = 1,
+        debug = false,
+        sort = { crates = "each", writs = "each", receipts = "each" },
+        sortAsc = {},
+        skip = { crates = {}, writs = {}, receipts = {} },
+        done = {},
+        learned = {},
+        rewardFixes = {},
+    }
+end
+
+local function FillDefaults(saved, defaults)
+    for key, value in pairs(defaults) do
+        if saved[key] == nil then
+            if type(value) == "table" then
+                saved[key] = {}
+                FillDefaults(saved[key], value)
+            else
+                saved[key] = value
+            end
+        elseif type(value) == "table" and type(saved[key]) == "table" then
+            FillDefaults(saved[key], value)
+        end
+    end
+end
+
+local function InitDB()
+    CrateClerkDB = CrateClerkDB or {}
+    FillDefaults(CrateClerkDB, Fresh())
+    ns.db = CrateClerkDB
+    ns.DropExpiredWrits()
+end
+
+local function Help()
+    ns.Say("Commands:")
+    ns.Say("/clerk - open or close the window")
+    ns.Say("/clerk best [n] - print the n best crate fills")
+    ns.Say("/clerk source <TSM price> - for example dbmarket, or reset")
+    ns.Say("/clerk reward <rank> <plain|made> <favor> [silver]")
+    ns.Say("/clerk reward reset - clear reward corrections")
+    ns.Say("/clerk check - mark writs turned in today")
+    ns.Say("/clerk scan <from> <to> - learn writ quest titles")
+    ns.Say("/clerk debug - print writ turn-in matching")
+    ns.Say("/clerk tsmdebug - list TSM search boxes")
+    ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
+        ns.Say("Shift-click a row for TSM Shopping, or under Auctionator/native to link an item into chat/AH search.")
+end
+
+local function PrintBest(limit)
+    local rows = ns.CrateRows()
+    table.sort(rows, function(a, b)
+        if a.each and b.each then return a.each < b.each end
+        return a.each ~= nil
+    end)
+    ns.Say("Best crate fills:")
+    local shown = 0
+    for _, row in ipairs(rows) do
+        if row.each and row.best then
+            shown = shown + 1
+            ns.Say(string.format("%d. %s - %s each (buy %dx %s for %s)", shown, row.crate.name,
+                ns.Coins(row.each), row.best.count, row.best.label, ns.Coins(row.best.cost)))
+            if shown >= limit then break end
+        end
+    end
+    if shown == 0 then
+        local book = ns.PriceBook()
+        ns.Say(book and ("No priced crates in " .. book .. " yet.") or
+            "CrateClerk has no prices until TradeSkillMaster or Auctionator is enabled.")
+    end
+end
+
+local function RankName(text)
+    if not text then return nil end
+    local rank = text:sub(1, 1):upper() .. text:sub(2):lower()
+    if ns.RANK[rank] then return rank end
+end
+
+SLASH_CRATECLERK1 = "/clerk"
+SLASH_CRATECLERK2 = "/crateclerk"
+SlashCmdList.CRATECLERK = function(message)
+    if not ns.db then return end
+    message = strtrim(message or "")
+    local command, rest = message:match("^(%S*)%s*(.-)$")
+    command = (command or ""):lower()
+    if command == "" then
+        ns.Toggle()
+    elseif command == "best" then
+        PrintBest(tonumber(rest) or 5)
+    elseif command == "source" then
+        if rest == "" then
+            ns.Say("TSM price: " .. ns.db.priceSource)
+        elseif rest:lower() == "reset" then
+            ns.db.priceSource = DEFAULT_SOURCE
+            ns.Say("TSM price reset to " .. DEFAULT_SOURCE)
+            ns.Refresh()
+        else
+            if TSM_API and TSM_API.IsCustomPriceValid then
+                local ok, valid, err = pcall(TSM_API.IsCustomPriceValid, rest)
+                if ok and not valid then
+                    ns.Say("TSM rejected that price: " .. tostring(err))
+                    return
+                end
+            end
+            ns.db.priceSource = rest
+            ns.Say("TSM price set to " .. rest)
+            ns.Refresh()
+        end
+    elseif command == "reward" then
+        if rest:lower() == "reset" then
+            wipe(ns.db.rewardFixes)
+            ns.Say("Reward corrections cleared.")
+            ns.Refresh()
+            return
+        end
+        local rankText, kindText, favor, silver = rest:match("^(%a+)%s+(%a+)%s+(%d+)%s*([%d%.]*)$")
+        local rank = RankName(rankText)
+        local kind = kindText and kindText:lower()
+        if kind == "raw" then kind = "plain" elseif kind == "crafted" then kind = "made" end
+        if not (rank and (kind == "plain" or kind == "made")) then
+            ns.Say("Usage: /clerk reward <apprentice|journeyman|expert|artisan> <plain|made> <favor> [silver]")
+            return
+        end
+        ns.db.rewardFixes[rank] = ns.db.rewardFixes[rank] or {}
+        ns.db.rewardFixes[rank][kind] = {
+            favor = tonumber(favor),
+            coin = tonumber(silver) and math.floor(tonumber(silver) * 100 + 0.5) or nil,
+        }
+        ns.Say(string.format("%s %s crates now give %s Favor%s.", rank, kind, favor,
+            tonumber(silver) and (" + " .. silver .. "s") or ""))
+        ns.Refresh()
+    elseif command == "check" then
+        ns.CheckWritsToday(true)
+    elseif command == "scan" then
+        local fromID, toID = rest:match("^(%d+)%s+(%d+)$")
+        ns.ScanQuestRange(tonumber(fromID), tonumber(toID), false)
+    elseif command == "debug" then
+        ns.db.debug = not ns.db.debug
+        ns.Say("Turn-in debug: " .. (ns.db.debug and "on" or "off"))
+    elseif command == "tsmdebug" then
+        ns.ListShoppingBoxes()
+    elseif command == "tsmbox" then
+        if rest == "" or rest:lower() == "reset" then
+            ns.db.tsmBox = nil
+            ns.Say("TSM search box reset.")
+        else
+            ns.db.tsmBox = rest
+            ns.Say("TSM search box forced to " .. rest)
+        end
+    else
+        Help()
+    end
+end
+
+local watch = CreateFrame("Frame")
+watch:RegisterEvent("ADDON_LOADED")
+watch:SetScript("OnEvent", function(self, event, arg1, arg2)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON then return end
+        InitDB()
+        ns.HookItemTips()
+        self:UnregisterEvent("ADDON_LOADED")
+        self:RegisterEvent("PLAYER_LOGIN")
+        self:RegisterEvent("BAG_UPDATE_DELAYED")
+        self:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
+        self:RegisterEvent("PLAYER_LEVEL_UP")
+        self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        self:RegisterEvent("UPDATE_FACTION")
+        self:RegisterEvent("PLAYER_REGEN_DISABLED")
+        self:RegisterEvent("PLAYER_REGEN_ENABLED")
+        for _, name in ipairs({ "QUEST_COMPLETE", "QUEST_TURNED_IN", "QUEST_DATA_LOAD_RESULT", "QUEST_ACCEPTED", "QUEST_REMOVED" }) do
+            pcall(self.RegisterEvent, self, name)
+        end
+        return
+    end
+    if not ns.db then return end
+    if event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
+        ns.ScanWritItems()
+        C_Timer.After(5, function()
+            if ns.PriceBook() == "Native" and not ns.HasNativePrices() then
+                ns.Say("|cffff8a80No saved AH prices yet. Open the auction house and run AH scan, or enable TSM / Auctionator.|r")
+            end
+            ns.CheckWritsToday(false)
+            if ns.KnownWritCount() < #ns.WRITS then
+                ns.ScanQuestRange(ns.QUEST_SCAN_MIN, ns.QUEST_SCAN_MAX, true)
+            end
+        end)
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if ns.NoteWritItem(arg1) then ns.Refresh() end
+    elseif event == "QUEST_COMPLETE" then
+        ns.NoteQuestTitle(GetTitleText and GetTitleText() or nil)
+    elseif event == "QUEST_TURNED_IN" then
+        ns.OnQuestTurnedIn(arg1)
+    elseif event == "QUEST_DATA_LOAD_RESULT" then
+        ns.OnQuestData(arg1, arg2)
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        if ns.ParkHandButton then ns.ParkHandButton() end
+    elseif event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "PLAYER_REGEN_ENABLED"
+        or event == "BAG_UPDATE_DELAYED" or event == "CURRENCY_DISPLAY_UPDATE"
+        or event == "PLAYER_LEVEL_UP" or event == "UPDATE_FACTION" then
+        ns.Refresh()
+    end
+end)

@@ -1,0 +1,18 @@
+---
+description: Require Makar's manual in-game Forever test before any git push
+alwaysApply: true
+---
+
+# Manual in-game test before push
+
+Every implementation change must be tested by Makar in WoW: Forever before it is pushed.
+
+- Do not run `git push`, force-push, or upload a release until Makar confirms the change works in game.
+- After coding, deploy to Forever AddOns if needed, then stop and ask Makar to test.
+- Treat static checks (`scripts/verify.ps1`) and packaging as helpers only. They do not replace in-game confirmation.
+- Local commits are allowed without that confirmation. Push and CurseForge publish are not.
+
+```text
+BAD: finish a feature, then git push / publish immediately
+GOOD: finish a feature, ask Makar to /reload and confirm in Forever, push only after a clear OK
+```

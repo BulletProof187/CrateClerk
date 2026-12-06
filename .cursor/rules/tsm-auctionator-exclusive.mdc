@@ -1,0 +1,29 @@
+---
+description: TSM > Auctionator > native AH; one mode at a time
+alwaysApply: true
+---
+
+# TSM over Auctionator over native AH
+
+TradeSkillMaster, Auctionator, and native Forever AH must not drive the same feature at once. Precedence: **TSM > Auctionator > native**.
+
+- **Prices:** TSM custom price first; else Auctionator’s latest scan; else CrateClerk’s saved native AH scan (`CrateClerkDB.nativePrices`).
+- **Shopping / search fill:** TSM Shopping only when TSM is the book. Do not also push into Auctionator.
+- **Plan buy helpers:** TSM Shopping (+ Restock/Move when that mode is on). Auctionator and native use the confirm Buy window via `C_AuctionHouse`.
+- Do not average, merge, or fall through from a higher tier to a lower one for a single action when the higher tier already succeeded.
+
+```lua
+-- BAD: fill both shopping UIs for one click
+ns.RunShopping(names)
+ns.RunAuctionatorShopping(names)
+
+-- GOOD: one book, TSM first
+local book = ns.PriceBook() -- "TSM", "Auctionator", or "Native"
+if book == "TSM" then
+    -- TSM only
+elseif book == "Auctionator" then
+    -- Auctionator / confirm Buy
+else
+    -- Native saved scan + confirm Buy
+end
+```

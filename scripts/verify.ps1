@@ -1,0 +1,62 @@
+# Static checks for CrateClerk (local quality; not a publish gate).
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$addon = Join-Path $root "CrateClerk"
+$failures = @()
+
+function Fail([string]$msg) { $script:failures += $msg; Write-Host "FAIL: $msg" -ForegroundColor Red }
+function Ok([string]$msg) { Write-Host "OK:   $msg" -ForegroundColor Green }
+
+$tocPath = Join-Path $addon "CrateClerk.toc"
+$required = @(
+    "CrateClerk.toc", "Catalog.lua", "Core.lua", "Quests.lua", "Search.lua",
+    "NativeScan.lua", "Window.lua", "Handin.lua", "Planner.lua", "Boot.lua",
+    "Readme.txt", "media\Border.tga"
+)
+
+foreach ($name in $required) {
+    $path = Join-Path $addon $name
+    if (-not (Test-Path $path)) { Fail "Missing file: $name" } else { Ok "Present $name" }
+}
+
+if (-not (Test-Path $tocPath)) {
+    Write-Host "`n$($failures.Count) check(s) failed." -ForegroundColor Red
+    exit 1
+}
+
+$toc = Get-Content -Raw $tocPath
+if ($toc -notmatch '(?m)^## Interface:\s*16001\s*$') { Fail "TOC Interface must be 16001" } else { Ok "Interface 16001" }
+if ($toc -match '(?m)^## Dependencies:\s*RubiCrates\s*$') { Fail "TOC must not depend on RubiCrates" } else { Ok "No RubiCrates dependency" }
+if ($toc -notmatch '(?m)^## SavedVariables:\s*CrateClerkDB\s*$') { Fail "TOC SavedVariables must be CrateClerkDB" } else { Ok "SavedVariables CrateClerkDB" }
+if ($toc -notmatch 'TradeSkillMaster') { Fail "TOC must list TradeSkillMaster as optional" } else { Ok "OptionalDeps includes TradeSkillMaster" }
+if ($toc -notmatch 'Auctionator') { Fail "TOC must list Auctionator as optional" } else { Ok "OptionalDeps includes Auctionator" }
+
+$luaFiles = Get-ChildItem $addon -Filter *.lua
+$lua = ($luaFiles | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
+if ($lua -match 'RubiCratesNS') { Fail "Lua must not read RubiCratesNS" } else { Ok "No RubiCratesNS" }
+if ($lua -match 'RubiCratesDB') { Fail "Lua must not write RubiCratesDB" } else { Ok "No RubiCratesDB" }
+if ($lua -notmatch 'CrateClerkDB') { Fail "Lua must reference CrateClerkDB" } else { Ok "Uses CrateClerkDB" }
+if ($lua -notmatch 'SLASH_CRATECLERK1\s*=\s*"/clerk"') { Fail "Missing /clerk" } else { Ok "/clerk registered" }
+if ($lua -notmatch 'SLASH_CRATECLERK2\s*=\s*"/crateclerk"') { Fail "Missing /crateclerk" } else { Ok "/crateclerk registered" }
+
+foreach ($cmd in @("best", "source", "reward", "check", "scan", "debug", "tsmdebug", "tsmbox")) {
+    if ($lua -notmatch [regex]::Escape($cmd)) { Fail "Command path missing: $cmd" } else { Ok "Command path: $cmd" }
+}
+
+foreach ($feature in @(
+    "Clear skips",
+    "IsSkipped",
+    "Ready: +",
+    "RunShopping",
+    "Fill crate",
+    "Stamp receipt"
+)) {
+    if ($lua -notmatch [regex]::Escape($feature)) { Fail "Feature marker missing: $feature" } else { Ok "Feature marker: $feature" }
+}
+
+if ($failures.Count -gt 0) {
+    Write-Host "`n$($failures.Count) check(s) failed." -ForegroundColor Red
+    exit 1
+}
+Write-Host "`nAll verify checks passed." -ForegroundColor Green
+exit 0

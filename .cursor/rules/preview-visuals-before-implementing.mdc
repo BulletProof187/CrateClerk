@@ -1,0 +1,20 @@
+---
+description: Show several visual previews and wait for a pick before changing the UI
+alwaysApply: true
+---
+
+# Preview visuals before implementing
+
+Any change to how the addon looks needs more than one preview, and a clear pick, before the files change.
+
+This covers windows, backgrounds, borders, fonts, colors, tabs, buttons, and layout. Logic, data, and saved variables can land without a preview.
+
+1. Offer at least two distinct previews of the proposed look.
+2. Put them in the chat with `/visualize` so they can be compared.
+3. Wait for an explicit choice. Do not treat silence, or "try something", as a pick.
+4. Implement only the chosen preview. Leave the others unbuilt.
+
+```text
+BAD: repaint the window gold, then ask if that was right
+GOOD: show a dark frame and a paper frame, wait for "use the dark one", then build that
+```

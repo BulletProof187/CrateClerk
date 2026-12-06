@@ -1,0 +1,18 @@
+---
+description: Deploy CrateClerk to Forever AddOns whenever changes are committed
+alwaysApply: true
+---
+
+# Deploy to Forever on commit
+
+Whenever addon changes are committed, immediately copy them into the local WoW: Forever AddOns folder so Makar can `/reload` and test.
+
+- After a successful `git commit` that includes addon files (`.lua`, `.toc`, `Readme.txt`), run `scripts/deploy-forever.ps1`.
+- Destination: `F:\Battle.net\World of Warcraft\_forever_\Interface\AddOns\CrateClerk`
+- Also deploy after finishing an implementation change when asking Makar to test, even if the commit happens a moment later.
+- Do not skip deploy because of the no-push rule; local Forever sync is required, remote push is not.
+
+```text
+BAD: commit CrateClerk/Window.lua, leave Forever on the old copy
+GOOD: commit, then run scripts/deploy-forever.ps1, then ask Makar to /reload
+```

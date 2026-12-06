@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: CrateClerk
+## Notes: Supply desk that ranks crate fills, writ deliveries, and receipt stamps. /clerk
+## Version: 1.0.0
+## SavedVariables: CrateClerkDB
+## OptionalDeps: TradeSkillMaster, Auctionator
+
+Catalog.lua
+Core.lua
+Quests.lua
+Search.lua
+NativeScan.lua
+Window.lua
+Handin.lua
+Planner.lua
+Boot.lua
