@@ -1,7 +1,7 @@
 -- Auction house shopping list. Prices come from ns.PriceOf (TSM, else Auctionator).
 local ADDON, ns = ...
 
-local floor, ceil, max, min, format = math.floor, math.ceil, math.max, math.min, string.format
+local floor, ceil, max, min, abs, format = math.floor, math.ceil, math.max, math.min, math.abs, string.format
 local DIM = "|cffb4b4bc-|r"
 local stock, ladders = {}, {}
 local sheet, plan
@@ -861,41 +861,61 @@ local function BuildSheet(parent)
         font:SetTextColor(1, 0.82, 0)
         x = x + col.width
     end
-    local function WirePlanScroll(scroll)
-        local bar = scroll.ScrollBar
-        if not bar then
-            local name = scroll.GetName and scroll:GetName()
-            if name then bar = _G[name .. "ScrollBar"] end
-        end
-        if not bar then return end
-        scroll.scrollBar = bar
+    -- Holder keeps the scrollbar inside the plan panel (not past the window edge).
+    local PLAN_SCROLL_W = 20
+    local function MakePlanScroll(name, parent)
+        local hold = CreateFrame("Frame", nil, parent)
+        local scroll = CreateFrame("ScrollFrame", name, hold)
+        scroll:SetPoint("TOPLEFT", 0, 0)
+        scroll:SetPoint("BOTTOMRIGHT", -PLAN_SCROLL_W, 0)
+        if scroll.SetClipsChildren then scroll:SetClipsChildren(true) end
+        local bar = CreateFrame("Slider", name .. "Bar", hold, "UIPanelScrollBarTemplate")
         bar:ClearAllPoints()
-        bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, -16)
-        bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 4, 16)
+        bar:SetPoint("TOPRIGHT", hold, "TOPRIGHT", 0, -16)
+        bar:SetPoint("BOTTOMRIGHT", hold, "BOTTOMRIGHT", 0, 16)
+        bar:SetMinMaxValues(0, 0)
+        bar:SetValueStep(16)
+        bar:SetValue(0)
         bar:Show()
-        scroll:EnableMouseWheel(true)
-        scroll:SetScript("OnMouseWheel", function(self, delta)
-            local cur = self:GetVerticalScroll() or 0
-            local maxScroll = self:GetVerticalScrollRange() or 0
-            self:SetVerticalScroll(max(0, min(maxScroll, cur - delta * 24)))
-        end)
-        -- Keep the slider visible even when the content fits.
-        scroll:HookScript("OnScrollRangeChanged", function(self)
-            if self.scrollBar then self.scrollBar:Show() end
-        end)
         if bar.ScrollUpButton then bar.ScrollUpButton:Show() end
         if bar.ScrollDownButton then bar.ScrollDownButton:Show() end
+        bar:SetScript("OnValueChanged", function(self, value)
+            scroll:SetVerticalScroll(value or 0)
+        end)
+        scroll:EnableMouseWheel(true)
+        scroll:SetScript("OnMouseWheel", function(self, delta)
+            local _, maxScroll = bar:GetMinMaxValues()
+            maxScroll = maxScroll or 0
+            local next = max(0, min(maxScroll, (bar:GetValue() or 0) - delta * 24))
+            bar:SetValue(next)
+        end)
+        local function SyncBar()
+            local range = max(scroll:GetVerticalScrollRange() or 0, 0)
+            bar:SetMinMaxValues(0, range)
+            if range <= 0 then
+                bar:SetValue(0)
+            else
+                bar:SetValue(min(bar:GetValue() or 0, range))
+            end
+            bar:Show()
+        end
+        scroll:HookScript("OnScrollRangeChanged", SyncBar)
+        scroll:HookScript("OnVerticalScroll", function(_, offset)
+            local cur = bar:GetValue() or 0
+            if abs(cur - (offset or 0)) > 0.5 then bar:SetValue(offset or 0) end
+        end)
+        scroll.scrollBar, scroll.SyncBar = bar, SyncBar
+        hold.scroll, hold.scrollBar = scroll, bar
+        return hold, scroll
     end
 
-    local scroll = CreateFrame("ScrollFrame", "CrateClerkPlanListScroll", panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 16, -130)
-    scroll:SetPoint("BOTTOMRIGHT", -36, 148)
-    if scroll.SetClipsChildren then scroll:SetClipsChildren(true) end
+    local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
+    listHold:SetPoint("TOPLEFT", 16, -130)
+    listHold:SetPoint("BOTTOMRIGHT", -14, 148)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(720, 1)
     scroll:SetScrollChild(content)
-    WirePlanScroll(scroll)
-    panel.listScroll = scroll
+    panel.listScroll, panel.listHold = scroll, listHold
     panel.rows = {}
     for i = 1, 30 do
         local row = CreateFrame("Button", nil, content)
@@ -946,15 +966,14 @@ local function BuildSheet(parent)
     panel.content = content
     -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
     -- past the window border or up into the item list.
-    local stepsScroll = CreateFrame("ScrollFrame", "CrateClerkPlanStepsScroll", panel, "UIPanelScrollFrameTemplate")
-    stepsScroll:SetPoint("BOTTOMLEFT", 16, 58)
-    stepsScroll:SetPoint("BOTTOMRIGHT", -36, 58)
-    stepsScroll:SetHeight(80)
-    if stepsScroll.SetClipsChildren then stepsScroll:SetClipsChildren(true) end
+    local stepsHold, stepsScroll = MakePlanScroll("CrateClerkPlanStepsScroll", panel)
+    stepsHold:SetPoint("BOTTOMLEFT", 16, 58)
+    stepsHold:SetPoint("BOTTOMRIGHT", -14, 58)
+    stepsHold:SetHeight(80)
     local stepsChild = CreateFrame("Frame", nil, stepsScroll)
     stepsChild:SetSize(680, 1)
     stepsScroll:SetScrollChild(stepsChild)
-    WirePlanScroll(stepsScroll)
+    panel.stepsHold = stepsHold
     local steps = stepsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     steps:SetPoint("TOPLEFT", 0, 0)
     steps:SetJustifyH("LEFT")
@@ -1149,7 +1168,9 @@ local function BuildSheet(parent)
             local height = self.steps:GetStringHeight() or 0
             self.stepsChild:SetHeight(max(height + 2, 1))
             self.stepsScroll:SetVerticalScroll(0)
+            if self.stepsScroll.SyncBar then self.stepsScroll:SyncBar() end
         end
+        if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
     end
 
