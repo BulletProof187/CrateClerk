@@ -861,13 +861,41 @@ local function BuildSheet(parent)
         font:SetTextColor(1, 0.82, 0)
         x = x + col.width
     end
-    local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    local function WirePlanScroll(scroll)
+        local bar = scroll.ScrollBar
+        if not bar then
+            local name = scroll.GetName and scroll:GetName()
+            if name then bar = _G[name .. "ScrollBar"] end
+        end
+        if not bar then return end
+        scroll.scrollBar = bar
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, -16)
+        bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 4, 16)
+        bar:Show()
+        scroll:EnableMouseWheel(true)
+        scroll:SetScript("OnMouseWheel", function(self, delta)
+            local cur = self:GetVerticalScroll() or 0
+            local maxScroll = self:GetVerticalScrollRange() or 0
+            self:SetVerticalScroll(max(0, min(maxScroll, cur - delta * 24)))
+        end)
+        -- Keep the slider visible even when the content fits.
+        scroll:HookScript("OnScrollRangeChanged", function(self)
+            if self.scrollBar then self.scrollBar:Show() end
+        end)
+        if bar.ScrollUpButton then bar.ScrollUpButton:Show() end
+        if bar.ScrollDownButton then bar.ScrollDownButton:Show() end
+    end
+
+    local scroll = CreateFrame("ScrollFrame", "CrateClerkPlanListScroll", panel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 16, -130)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 148)
+    scroll:SetPoint("BOTTOMRIGHT", -36, 148)
     if scroll.SetClipsChildren then scroll:SetClipsChildren(true) end
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(720, 1)
     scroll:SetScrollChild(content)
+    WirePlanScroll(scroll)
+    panel.listScroll = scroll
     panel.rows = {}
     for i = 1, 30 do
         local row = CreateFrame("Button", nil, content)
@@ -918,14 +946,15 @@ local function BuildSheet(parent)
     panel.content = content
     -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
     -- past the window border or up into the item list.
-    local stepsScroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    local stepsScroll = CreateFrame("ScrollFrame", "CrateClerkPlanStepsScroll", panel, "UIPanelScrollFrameTemplate")
     stepsScroll:SetPoint("BOTTOMLEFT", 16, 58)
-    stepsScroll:SetPoint("BOTTOMRIGHT", -28, 58)
+    stepsScroll:SetPoint("BOTTOMRIGHT", -36, 58)
     stepsScroll:SetHeight(80)
     if stepsScroll.SetClipsChildren then stepsScroll:SetClipsChildren(true) end
     local stepsChild = CreateFrame("Frame", nil, stepsScroll)
     stepsChild:SetSize(680, 1)
     stepsScroll:SetScrollChild(stepsChild)
+    WirePlanScroll(stepsScroll)
     local steps = stepsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     steps:SetPoint("TOPLEFT", 0, 0)
     steps:SetJustifyH("LEFT")
