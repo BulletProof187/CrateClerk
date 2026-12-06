@@ -601,10 +601,12 @@ local function EnsureRow(index)
     row = CreateFrame("Button", nil, grid.content)
     row:SetSize(WIDTH, ROW_H)
     row:SetPoint("TOPLEFT", 0, -(index - 1) * ROW_H)
-    local stripe = row:CreateTexture(nil, "BACKGROUND")
+    local stripe = row:CreateTexture(nil, "BACKGROUND", nil, 0)
     stripe:SetAllPoints()
-    stripe:SetColorTexture(0.12, 0.12, 0.14, (index % 2 == 0) and 1 or 0)
-    local tint = row:CreateTexture(nil, "BACKGROUND")
+    -- Soft alternate rows; kept under status tint so writ colors stay visible.
+    stripe:SetColorTexture(0.12, 0.12, 0.14, (index % 2 == 0) and 0.45 or 0)
+    row.stripe = stripe
+    local tint = row:CreateTexture(nil, "BACKGROUND", nil, 1)
     tint:SetAllPoints()
     tint:Hide()
     row.tint = tint
@@ -951,11 +953,14 @@ function ns.Refresh()
                     local color = TINT[status]
                     row.tint:SetColorTexture(color[1], color[2], color[3], color[4])
                     row.tint:Show()
+                    if row.stripe then row.stripe:Hide() end
                 else
                     row.tint:Hide()
+                    if row.stripe then row.stripe:Show() end
                 end
             else
                 row.tint:Hide()
+                if row.stripe then row.stripe:Show() end
                 if onReceipts then PaintReceipt(row, cols, record, best) else PaintCrate(row, cols, record, best, level) end
             end
             row:Show()
