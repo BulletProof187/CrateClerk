@@ -992,13 +992,6 @@ local function BuildSheet(parent)
     panel.status:SetPoint("RIGHT", panel, "RIGHT", -280, 0)
     panel.status:SetJustifyH("LEFT")
     ns.UseQuestFont(panel.status, 11)
-    panel.bankNote = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.bankNote:SetPoint("BOTTOM", panel, "BOTTOM", 0, 16)
-    panel.bankNote:SetText("* - have in bank")
-    panel.bankNote:SetTextColor(0.70, 0.70, 0.76)
-    ns.UseQuestFont(panel.bankNote, 10)
-    panel.bankNote:Hide()
-
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -1159,7 +1152,7 @@ local function BuildSheet(parent)
         if not plan then
             self.steps:SetText("")
             self.total:SetText("")
-            if self.bankNote then self.bankNote:Hide() end
+            if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
             local text = table.concat(plan.steps, "\n")
             if #plan.warnings > 0 then text = text .. "\n|cffff4040" .. table.concat(plan.warnings, "\n") .. "|r" end
@@ -1167,7 +1160,7 @@ local function BuildSheet(parent)
             self.steps:SetText(text ~= "" and text or "Nothing to buy.")
             self.total:SetText(format("Estimate: %s%s", ns.Coins(plan.total),
                 plan.scanned and ("    Listed now: " .. ns.Coins(plan.liveTotal)) or ""))
-            if self.bankNote then self.bankNote:SetShown(usedBank) end
+            if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
         end
         if self.stepsScroll and self.stepsChild then
             local width = max((self.stepsScroll:GetWidth() or 680) - 6, 120)

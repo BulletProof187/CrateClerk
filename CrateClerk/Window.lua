@@ -864,6 +864,7 @@ function ns.Refresh()
         PaintTabs(frame)
         return
     end
+    if frame.bankNote then frame.bankNote:Hide() end
     grid:Show()
     local cols = PAGES[page]
     LayoutHeaders(page)
@@ -1162,6 +1163,13 @@ function ns.BuildWindow()
     frame.status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.status:SetPoint("BOTTOMLEFT", 16, 16)
     ns.UseQuestFont(frame.status, 11)
+    frame.bankNote = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.bankNote:SetPoint("BOTTOM", frame, "BOTTOM", 0, 16)
+    frame.bankNote:SetText("* - have in bank")
+    frame.bankNote:SetJustifyH("CENTER")
+    frame.bankNote:SetTextColor(0.70, 0.70, 0.76)
+    ns.UseQuestFont(frame.bankNote, 10)
+    frame.bankNote:Hide()
 
     local update = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     update:SetSize(70, 20)
