@@ -230,6 +230,7 @@ function ns.FinishPlan(list)
         line.startCount = bags
         line.base = ignoreBags and bags or 0
         line.have = bags - line.base
+        line.bank = useBank and bank or 0
         local short = max(0, line.need - line.have)
         line.fromBank = useBank and min(short, bank) or 0
         line.buy = max(0, short - line.fromBank)
@@ -991,6 +992,12 @@ local function BuildSheet(parent)
     panel.status:SetPoint("RIGHT", panel, "RIGHT", -280, 0)
     panel.status:SetJustifyH("LEFT")
     ns.UseQuestFont(panel.status, 11)
+    panel.bankNote = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.bankNote:SetPoint("BOTTOM", panel, "BOTTOM", 0, 16)
+    panel.bankNote:SetText("* - have in bank")
+    panel.bankNote:SetTextColor(0.70, 0.70, 0.76)
+    ns.UseQuestFont(panel.bankNote, 10)
+    panel.bankNote:Hide()
 
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
@@ -1095,53 +1102,51 @@ local function BuildSheet(parent)
 
     function panel:Refresh()
         local lines = plan and plan.lines or {}
+        local usedBank = false
         for i, row in ipairs(self.rows) do
             local line = lines[i]
             if line then
                 row.line = line
                 local fromBank = line.fromBank or 0
-                local done = fromBank <= 0 and (line.buy <= 0 or line.bought >= line.buy)
+                local done = line.buy <= 0 or line.bought >= line.buy
                 local color = line.skipped and "|cffb4b4bc" or (done and "|cff6dff9a") or "|cfffff6e0"
                 row.cells.name:SetText(color .. line.name .. "|r")
                 row.cells.why:SetText(table.concat(line.purposes, ", "))
                 row.cells.need:SetText(line.need)
-                row.cells.have:SetText(line.have > 0 and line.have or DIM)
-                local buyW, estW, liveW = COLS[5].width, COLS[6].width, COLS[7].width
-                if fromBank > 0 then
-                    row.cells.buy:SetWidth(buyW + estW + liveW - 6)
-                    row.cells.buy:SetJustifyH("LEFT")
-                    if line.buy > 0 then
-                        local buyText = line.bought > 0 and (line.bought .. "/" .. line.buy) or tostring(line.buy)
-                        row.cells.buy:SetText(format("Get %d from bank · Buy %s", fromBank, buyText))
+                local bags = line.have or 0
+                local bank = line.bank or 0
+                if fromBank > 0 and bank > 0 then
+                    if bags > 0 then
+                        row.cells.have:SetText(format("%d+%d*", bags, bank))
                     else
-                        row.cells.buy:SetText(format("Get %d from bank", fromBank))
+                        row.cells.have:SetText(format("%d*", bank))
                     end
-                    row.cells.est:SetText("")
-                    row.cells.live:SetText("")
+                    usedBank = true
                 else
-                    row.cells.buy:SetWidth(buyW - 6)
-                    row.cells.buy:SetJustifyH("RIGHT")
-                    row.cells.buy:SetText(line.buy > 0 and (line.bought > 0 and (line.bought .. "/" .. line.buy) or line.buy) or DIM)
-                    row.cells.est:SetText(line.buy > 0 and ns.Coins(line.est) or DIM)
-                    local live = DIM
-                    if line.buy > 0 then
-                        if line.liveTotal and line.liveAvail and line.liveAvail > 0 then
-                            if line.liveAvail < line.buy then
-                                live = format("|cffff8000only %d|r  %s", line.liveAvail, ns.Coins(line.liveTotal))
-                            else
-                                live = ns.Coins(line.liveTotal)
-                            end
-                        elseif line.liveAvail == 0 then
-                            live = "|cffff4040none|r"
-                        elseif line.unit and line.unit > 0 and (plan.scanned or HasLadder(line.id)) then
-                            -- One book price or a lone lot: still show a listed total.
-                            live = ns.Coins(line.unit * line.buy)
-                        elseif plan.scanned or survey.on then
-                            live = "|cffb4b4bc?|r"
-                        end
-                    end
-                    row.cells.live:SetText(live)
+                    row.cells.have:SetText(bags > 0 and bags or DIM)
                 end
+                row.cells.buy:SetWidth(COLS[5].width - 6)
+                row.cells.buy:SetJustifyH("RIGHT")
+                row.cells.buy:SetText(line.buy > 0 and (line.bought > 0 and (line.bought .. "/" .. line.buy) or line.buy) or DIM)
+                row.cells.est:SetText(line.buy > 0 and ns.Coins(line.est) or DIM)
+                local live = DIM
+                if line.buy > 0 then
+                    if line.liveTotal and line.liveAvail and line.liveAvail > 0 then
+                        if line.liveAvail < line.buy then
+                            live = format("|cffff8000only %d|r  %s", line.liveAvail, ns.Coins(line.liveTotal))
+                        else
+                            live = ns.Coins(line.liveTotal)
+                        end
+                    elseif line.liveAvail == 0 then
+                        live = "|cffff4040none|r"
+                    elseif line.unit and line.unit > 0 and (plan.scanned or HasLadder(line.id)) then
+                        -- One book price or a lone lot: still show a listed total.
+                        live = ns.Coins(line.unit * line.buy)
+                    elseif plan.scanned or survey.on then
+                        live = "|cffb4b4bc?|r"
+                    end
+                end
+                row.cells.live:SetText(live)
                 row:Show()
             else
                 row.line = nil
@@ -1154,6 +1159,7 @@ local function BuildSheet(parent)
         if not plan then
             self.steps:SetText("")
             self.total:SetText("")
+            if self.bankNote then self.bankNote:Hide() end
         else
             local text = table.concat(plan.steps, "\n")
             if #plan.warnings > 0 then text = text .. "\n|cffff4040" .. table.concat(plan.warnings, "\n") .. "|r" end
@@ -1161,6 +1167,7 @@ local function BuildSheet(parent)
             self.steps:SetText(text ~= "" and text or "Nothing to buy.")
             self.total:SetText(format("Estimate: %s%s", ns.Coins(plan.total),
                 plan.scanned and ("    Listed now: " .. ns.Coins(plan.liveTotal)) or ""))
+            if self.bankNote then self.bankNote:SetShown(usedBank) end
         end
         if self.stepsScroll and self.stepsChild then
             local width = max((self.stepsScroll:GetWidth() or 680) - 6, 120)
