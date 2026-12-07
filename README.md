@@ -22,3 +22,15 @@ Open with `/clerk` or `/crateclerk`.
 License: **MIT**. Optional: TradeSkillMaster, Auctionator.
 
 Addon folder for the client: `CrateClerk/`.
+
+## Releasing
+
+Versioning is `x.y.z` (**z** = bug fix, **y** = minor/features, **x** = major). See `.cursor/rules/version-naming.mdc`.
+
+1. Bump `## Version` in `CrateClerk/CrateClerk.toc`.
+2. Update `CHANGELOG.md` and add `docs/curseforge/CHANGELOG-x.y.z.txt`.
+3. Commit and push to `main`.
+4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+5. GitHub Actions (`.github/workflows/release.yml`) zips `CrateClerk/`, uploads to CurseForge project `1856969`, and attaches the zip to a GitHub Release.
+
+Requires the repo secret `CF_API_KEY`. Leave CurseForge **Automatic Packaging** on **No automatic packaging**.

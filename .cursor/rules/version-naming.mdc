@@ -1,0 +1,19 @@
+---
+description: Semver x.y.z bump rules for CrateClerk releases
+alwaysApply: true
+---
+
+# Version naming (x.y.z)
+
+CrateClerk versions are `x.y.z` (TOC `## Version`, tags `vX.Y.Z`, zip names, changelog files).
+
+- **z (patch):** bug fixes only. No new features or behavior changes beyond fixing broken behavior.
+- **y (minor):** new or changed features; may include bug fixes. Reset **z** to `0`.
+- **x (major):** breaking or large redesigns; may include minor and patch work. Reset **y** and **z** to `0`.
+
+```text
+BAD: ship a new Plan tab feature as 1.0.1
+GOOD: that feature is 1.1.0; a tint-only fix on top is 1.1.1
+```
+
+Bump the version in `CrateClerk/CrateClerk.toc` together with changelog files before tagging a release. Do not invent version numbers outside this scheme.
