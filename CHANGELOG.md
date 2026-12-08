@@ -1,5 +1,14 @@
 ﻿# Changelog
 
+## Unreleased (planned 1.1.1)
+
+### Features
+- Addon list / AddOns UI icon via TOC `## IconTexture: Interface\AddOns\CrateClerk\media\Logo` pointing at new `CrateClerk/media/Logo.tga` (no extension in the path; Blizzard resolves `.tga`).
+- Round minimap toggle button (`Boot.lua` `CreateMinimapButton` / `PlaceMinimapButton`): `CrateClerkMinimapButton` on `Minimap`, 32×32, strata `MEDIUM`, frame level above the minimap; logo texture masked with `TempPortraitAlphaMask` when `SetMask` exists; `MiniMap-TrackingBorder` ring overlay; zoom-button highlight; left-click calls `ns.Toggle()`; left-drag repositions on a circle (`radius = Minimap width/2 + 5`) via `OnUpdate` + `atan2`, persisting angle in `CrateClerkDB.minimapAngle` (default `220`); drag end sets `suppressClick` so the release does not toggle; created on `PLAYER_LOGIN`.
+
+### Internal / tooling
+- `scripts/verify.ps1` required media list includes `media\Logo.tga`.
+
 ## 1.1.0
 
 ### Features

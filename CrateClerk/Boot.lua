@@ -2,6 +2,7 @@
 local ADDON, ns = ...
 
 local DEFAULT_SOURCE = "dbrecent"
+local LOGO = "Interface\\AddOns\\CrateClerk\\media\\Logo"
 
 local function Fresh()
     return {
@@ -28,6 +29,7 @@ local function Fresh()
         legacyRep = false,
         scale = 1,
         debug = false,
+        minimapAngle = 220,
         sort = { crates = "each", writs = "each", receipts = "each" },
         sortAsc = {},
         skip = { crates = {}, writs = {}, receipts = {} },
@@ -222,6 +224,83 @@ SlashCmdList.CRATECLERK = function(message)
     end
 end
 
+-- Round minimap toggle (logo + TrackingBorder ring). Drag to reposition around the minimap.
+local function PlaceMinimapButton(btn)
+    if not btn or not Minimap then return end
+    local angle = (ns.db and ns.db.minimapAngle) or 220
+    local rad = math.rad(angle)
+    local radius = (Minimap:GetWidth() / 2) + 5
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * radius, math.sin(rad) * radius)
+end
+
+local function CreateMinimapButton()
+    if ns.minimapButton or not Minimap then return end
+    local btn = CreateFrame("Button", "CrateClerkMinimapButton", Minimap)
+    btn:SetSize(32, 32)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel((Minimap:GetFrameLevel() or 0) + 8)
+    btn:RegisterForClicks("AnyUp")
+    btn:RegisterForDrag("LeftButton")
+    btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local icon = btn:CreateTexture(nil, "BACKGROUND")
+    icon:SetSize(20, 20)
+    icon:SetPoint("CENTER", 1, -1)
+    icon:SetTexture(LOGO)
+    if icon.SetMask then
+        pcall(icon.SetMask, icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    end
+    btn.icon = icon
+
+    local border = btn:CreateTexture(nil, "OVERLAY")
+    border:SetSize(54, 54)
+    border:SetPoint("TOPLEFT", 0, 0)
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+    btn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText("CrateClerk")
+        GameTooltip:AddLine("Left-click to open or close.", 0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine("Drag to move around the minimap.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    btn:SetScript("OnClick", function(self, mouse)
+        if self.suppressClick then
+            self.suppressClick = nil
+            return
+        end
+        if mouse == "LeftButton" then
+            ns.Toggle()
+        end
+    end)
+    btn:SetScript("OnDragStart", function(self)
+        self:LockHighlight()
+        self:SetScript("OnUpdate", function(me)
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale()
+            cx, cy = cx / scale, cy / scale
+            local angle = math.deg(math.atan2(cy - my, cx - mx))
+            if ns.db then ns.db.minimapAngle = angle end
+            PlaceMinimapButton(me)
+        end)
+    end)
+    btn:SetScript("OnDragStop", function(self)
+        self:UnlockHighlight()
+        self:SetScript("OnUpdate", nil)
+        PlaceMinimapButton(self)
+        self.suppressClick = true
+    end)
+
+    ns.minimapButton = btn
+    PlaceMinimapButton(btn)
+    btn:Show()
+end
+
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("ADDON_LOADED")
 watch:SetScript("OnEvent", function(self, event, arg1, arg2)
@@ -246,6 +325,7 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
     if not ns.db then return end
     if event == "PLAYER_LOGIN" then
         self:UnregisterEvent("PLAYER_LOGIN")
+        CreateMinimapButton()
         ns.ScanWritItems()
         C_Timer.After(5, function()
             if ns.PriceBook() == "Native" and not ns.HasNativePrices() then

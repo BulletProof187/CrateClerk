@@ -16,7 +16,7 @@ Disable other crate hand-in addons (for example RubiCrates) while testing, so tw
 
 ## In-game (WoW: Forever)
 
-1. `/reload` — no Lua errors. `/clerk` opens and closes the window. `/crateclerk` does the same.
+1. `/reload` — no Lua errors. `/clerk` opens and closes the window. `/crateclerk` does the same. Round minimap button (logo + tracking border): left-click toggles the window; drag repositions around the minimap and survives `/reload`.
 2. `/clerk help` — lists best, source, reward, scan, debug, tsmdebug, and tsmbox.
 3. Crates, Writs, and Receipts — a Skip tick drops that row from the costs. **Clear skips** clears the open tab only. Type in the filter above the table (placeholder `Filter by name or related items`); matching is live and case-insensitive. Plan and buy has no filter. Ready/skip math still counts filtered-out rows.
 4. Writs — a row that is short, ready, or turned in today is tinted. Alt-click marks it turned in today, or undoes that. `/clerk scan` marks writs turned in today.
