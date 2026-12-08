@@ -68,7 +68,7 @@ License: MIT
 
 Automatic Packaging on CurseForge stays **No automatic packaging**. Uploads go through the API via `.github/workflows/release.yml`.
 
-1. Bump TOC `## Version` (`z` bug fix / `y` minor / `x` major).
+1. Bump TOC `## Version` (`z` bug fix / `y` minor / `x` major) **and** bump `ns.ADDON_VERSION` in `CrateClerk/Core.lua` to the same string (footer label / Forever metadata fallback; `scripts/verify.ps1` fails if they differ). Do **not** put the footer version change in CurseForge notes.
 2. Update `CHANGELOG.md` with **full** technical notes (every bug fix). Add `docs/curseforge/CHANGELOG-x.y.z.txt` for CurseForge only in plain end-user language (no IDs, APIs, SavedVariables, or file/function names): on **x/y**, replace individual fixes with one line `Various bug fixes` if any since last release (omit if none); on **z**, list each fix. GitHub Release uses the `CHANGELOG.md` section. (See `.cursor/rules/version-naming.mdc`.)
 3. Commit + push `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. Confirm the Actions run and a new file on https://www.curseforge.com/wow/addons/crateclerk.
