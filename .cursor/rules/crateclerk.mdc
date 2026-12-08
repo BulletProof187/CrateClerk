@@ -5,7 +5,7 @@ alwaysApply: true
 
 # CrateClerk
 
-Standalone addon on WoW Forever (Interface 16001). The addon lives in the `CrateClerk` folder of the **CrateClerk** repo only. RubiCratesExtras is retired; do not edit, sync, or mirror changes there.
+Standalone addon on WoW Forever (Interface 16001). The addon lives in the `CrateClerk` folder of the **CrateClerk** repo only.
 
 - Call WoW Forever (client 1.60.1) APIs. When `GetItemInfo` exists, use it; otherwise use `C_Item.GetItemInfo`.
 - Do not depend on RubiCrates. No `## Dependencies: RubiCrates`, no `_G.RubiCratesNS`, and no `RubiCratesDB`.

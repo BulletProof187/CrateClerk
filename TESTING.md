@@ -10,7 +10,7 @@ Deploy from the repo with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-forever.ps1
 ```
 
-Disable RubiCrates and RubiCratesExtras while testing, so two crate hand-in scripts are not both running.
+Disable other crate hand-in addons (for example RubiCrates) while testing, so two hand-in scripts are not both running.
 
 ## In-game (WoW: Forever)
 
