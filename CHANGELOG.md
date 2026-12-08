@@ -1,10 +1,15 @@
 ﻿# Changelog
 
-## Unreleased (planned 1.1.1)
+## 1.1.1
+
+Released 2026-12-09.
 
 ### Features
 - Addon list / AddOns UI icon via TOC `## IconTexture: Interface\AddOns\CrateClerk\media\Logo` pointing at new `CrateClerk/media/Logo.tga` (no extension in the path; Blizzard resolves `.tga`).
 - Round minimap toggle button (`Boot.lua` `CreateMinimapButton` / `PlaceMinimapButton`): `CrateClerkMinimapButton` on `Minimap`, 32×32, strata `MEDIUM`, frame level above the minimap; logo texture masked with `TempPortraitAlphaMask` when `SetMask` exists; `MiniMap-TrackingBorder` ring overlay; zoom-button highlight; left-click calls `ns.Toggle()`; left-drag repositions on a circle (`radius = Minimap width/2 + 5`) via `OnUpdate` + `atan2`, persisting angle in `CrateClerkDB.minimapAngle` (default `220`); drag end sets `suppressClick` so the release does not toggle; created on `PLAYER_LOGIN`.
+
+### Bug fixes
+- **Stamp receipt** targeted the held empty crate with the lowest **Crates-tab** Each (`HeldCrateEach` fill payout math). It now uses Receipts-tab `ScoreReceipt` Each — `(empty + CheapestFavor×RECEIPT_FAVOR − RECEIPT_COIN) / RECEIPT_REP` — via `CheapestHeldCrate` (`Core.lua`), still limited to bags/reagent (`PlayerBagList`), excluding Receipts skips. Ascending Each with `OrderRows`-style `nameKey` ties (`ReceiptEachBefore`); first bag/slot kept on a self-tie. Tooltip: “best Receipts-tab Each.” Removed the Crates-fill helper.
 
 ### Internal / tooling
 - `scripts/verify.ps1` required media list includes `media\Logo.tga`.
