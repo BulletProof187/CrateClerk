@@ -1,16 +1,120 @@
 -- Secure Fill crate / Stamp receipt button, and automatic crate hand-in.
+-- Auto: sealed Waylaid crate quests + Crate Return (Notarized Shipping Container) only.
+-- Never auto hand-in Craftsman's Writs or Shipping Label (98247/98248).
 local ADDON, ns = ...
 
 local format = string.format
 local button
 local WARN_FOR, TAP_FOR = 15, 0.5
 
-local CRATE_QUEST = { "Sealed Crate", "Crate Return", "Shipping Container", "Notarized" }
+-- Verified Forever crate hand-in questIDs. 91903 was missing in-client and is not hardcoded;
+-- unknown matching crate quests are learned into CrateClerkDB.crateQuestIDs.
+-- 93862 = Crate Return (turn in item 262917 Notarized Shipping Container after Stamp receipt).
+local CRATE_QUEST_IDS = {
+    [91899] = true, [91900] = true, [91901] = true, [91902] = true,
+    [91904] = true, [91905] = true, [91906] = true, [91907] = true,
+    [93862] = true,
+}
 
-local function IsCrateQuest(title)
+-- Title patterns used only to discover/learn unknown crate questIDs (not Shipping Label / writs).
+local CRATE_TITLE = { "Sealed Crate", "Crate Return", "Shipping Container", "Notarized" }
+
+local function TitleLooksLikeCrate(title)
     if type(title) ~= "string" then return false end
-    for _, piece in ipairs(CRATE_QUEST) do
+    if title == "Shipping Label" or title:find("Shipping Label", 1, true) then return false end
+    for _, piece in ipairs(CRATE_TITLE) do
         if title:find(piece, 1, true) then return true end
+    end
+end
+
+-- Writ quests are never auto-handed-in (learned map + title). Shift does not enable them.
+local function IsWritQuest(questID, title)
+    questID = tonumber(questID)
+    if questID and ns.db and ns.db.learned and ns.db.learned[questID] ~= nil then
+        return true
+    end
+    if type(title) == "string" then
+        if title:find("Craftsman's Writ", 1, true) then return true end
+        if title:find("Craftsmans Writ", 1, true) then return true end
+    end
+    return false
+end
+
+local function ScrubWritIDsFromCrateBag()
+    local bag = ns.db and ns.db.crateQuestIDs
+    local learned = ns.db and ns.db.learned
+    if not bag or not learned then return end
+    for questID in pairs(bag) do
+        if learned[questID] ~= nil then bag[questID] = nil end
+    end
+end
+
+local function IsCrateReturn(questID, title)
+    questID = tonumber(questID)
+    if questID and questID == (ns.CRATE_RETURN_QUEST or 93862) then return true end
+    if type(title) == "string" then
+        if title:find("Crate Return", 1, true) then return true end
+        if title:find("Notarized", 1, true) then return true end
+    end
+    return false
+end
+
+local function HasNotarizedContainer()
+    local id = ns.NOTARIZED_ITEM or 262917
+    return (ns.CountItem(id) or 0) > 0
+end
+
+local function IsKnownCrateQuestID(questID)
+    questID = tonumber(questID)
+    if not questID then return false end
+    if IsWritQuest(questID) then return false end
+    if CRATE_QUEST_IDS[questID] then return true end
+    local bag = ns.db and ns.db.crateQuestIDs
+    return bag and bag[questID] and true or false
+end
+
+local function LearnCrateQuestID(questID, title)
+    questID = tonumber(questID)
+    if not questID or IsWritQuest(questID, title) then return end
+    if IsKnownCrateQuestID(questID) then return end
+    if not TitleLooksLikeCrate(title) then return end
+    ns.db.crateQuestIDs = ns.db.crateQuestIDs or {}
+    ns.db.crateQuestIDs[questID] = true
+end
+
+local function ShouldHandIn(questID, title)
+    ScrubWritIDsFromCrateBag()
+    if IsWritQuest(questID, title) then return false end
+    if IsKnownCrateQuestID(questID) then return true end
+    if questID and TitleLooksLikeCrate(title) then
+        LearnCrateQuestID(questID, title)
+        return true
+    end
+    -- QUEST_GREETING / DETAIL paths may lack questID; title bootstrap only for known crate phrases.
+    if not questID and TitleLooksLikeCrate(title) then return true end
+    return false
+end
+
+-- Active gossip entries may stay not-isComplete until the progress frame opens (Crate Return).
+local function ShouldSelectActive(questID, title, isComplete)
+    if not ShouldHandIn(questID, title) then return false end
+    if isComplete then return true end
+    if IsCrateReturn(questID, title) then return true end
+    if HasNotarizedContainer() and TitleLooksLikeCrate(title) then return true end
+    return false
+end
+
+local function QuestPickScore(questID, title)
+    -- Prefer notarized / Crate Return when the stamped container is in bags.
+    if HasNotarizedContainer() and IsCrateReturn(questID, title) then return 2 end
+    if ShouldHandIn(questID, title) then return 1 end
+    return 0
+end
+
+local function CurrentQuestID()
+    if GetQuestID then
+        local id = GetQuestID()
+        if id and id > 0 then return id end
     end
 end
 
@@ -21,38 +125,75 @@ end
 local function OnQuestEvent(event)
     if not HandInEnabled() then return end
     if event == "GOSSIP_SHOW" and C_GossipInfo then
+        local bestActive, bestActiveScore
         for _, quest in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
-            if quest.isComplete and IsCrateQuest(quest.title) then
-                C_GossipInfo.SelectActiveQuest(quest.questID)
-                return
+            LearnCrateQuestID(quest.questID, quest.title)
+            if quest.questID and ShouldSelectActive(quest.questID, quest.title, quest.isComplete) then
+                local score = QuestPickScore(quest.questID, quest.title)
+                if score > 0 and (not bestActiveScore or score > bestActiveScore) then
+                    bestActive, bestActiveScore = quest.questID, score
+                end
             end
         end
+        if bestActive then
+            C_GossipInfo.SelectActiveQuest(bestActive)
+            return
+        end
+        local bestAvail, bestAvailScore
         for _, quest in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
-            if IsCrateQuest(quest.title) then
-                C_GossipInfo.SelectAvailableQuest(quest.questID)
-                return
+            LearnCrateQuestID(quest.questID, quest.title)
+            if quest.questID and ShouldHandIn(quest.questID, quest.title) then
+                local score = QuestPickScore(quest.questID, quest.title)
+                if score > 0 and (not bestAvailScore or score > bestAvailScore) then
+                    bestAvail, bestAvailScore = quest.questID, score
+                end
             end
+        end
+        if bestAvail then
+            C_GossipInfo.SelectAvailableQuest(bestAvail)
+            return
         end
     elseif event == "QUEST_GREETING" then
+        local bestActiveIdx, bestActiveScore
         for i = 1, (GetNumActiveQuests and GetNumActiveQuests()) or 0 do
             local title, complete = GetActiveTitle(i)
-            if complete and IsCrateQuest(title) then
-                SelectActiveQuest(i)
-                return
+            if ShouldSelectActive(nil, title, complete) then
+                local score = QuestPickScore(nil, title)
+                if score > 0 and (not bestActiveScore or score > bestActiveScore) then
+                    bestActiveIdx, bestActiveScore = i, score
+                end
             end
         end
+        if bestActiveIdx then
+            SelectActiveQuest(bestActiveIdx)
+            return
+        end
+        local bestAvailIdx, bestAvailScore
         for i = 1, (GetNumAvailableQuests and GetNumAvailableQuests()) or 0 do
-            if IsCrateQuest(GetAvailableTitle(i)) then
-                SelectAvailableQuest(i)
-                return
+            local title = GetAvailableTitle(i)
+            if ShouldHandIn(nil, title) then
+                local score = QuestPickScore(nil, title)
+                if score > 0 and (not bestAvailScore or score > bestAvailScore) then
+                    bestAvailIdx, bestAvailScore = i, score
+                end
             end
+        end
+        if bestAvailIdx then
+            SelectAvailableQuest(bestAvailIdx)
+            return
         end
     elseif event == "QUEST_DETAIL" then
-        if IsCrateQuest(GetTitleText()) then AcceptQuest() end
+        local title, questID = GetTitleText(), CurrentQuestID()
+        LearnCrateQuestID(questID, title)
+        if ShouldHandIn(questID, title) then AcceptQuest() end
     elseif event == "QUEST_PROGRESS" then
-        if IsCrateQuest(GetTitleText()) and IsQuestCompletable() then CompleteQuest() end
+        local title, questID = GetTitleText(), CurrentQuestID()
+        LearnCrateQuestID(questID, title)
+        if ShouldHandIn(questID, title) and IsQuestCompletable() then CompleteQuest() end
     elseif event == "QUEST_COMPLETE" then
-        if IsCrateQuest(GetTitleText()) then
+        local title, questID = GetTitleText(), CurrentQuestID()
+        LearnCrateQuestID(questID, title)
+        if ShouldHandIn(questID, title) then
             local choices = GetNumQuestChoices() or 0
             if choices <= 1 then GetQuestReward(choices == 1 and 1 or nil) end
         end
@@ -84,8 +225,11 @@ local function ButtonTip(self)
                 fill.ratio, WARN_FOR), 1, 0.5, 0, true)
         end
     else
-        GameTooltip:AddLine(format("Puts a %s on %s.", ns.RECEIPT_LABEL, self.crateName or "the cheapest empty crate"),
+        GameTooltip:AddLine(format("Puts a %s on %s.", ns.RECEIPT_LABEL, self.crateName or "the best value empty crate"),
             1, 0.82, 0, true)
+    end
+    if self.page == "receipts" then
+        GameTooltip:AddLine("Stamps the best value crate in the inventory.", 0.7, 0.7, 0.7, true)
     end
     GameTooltip:Show()
 end

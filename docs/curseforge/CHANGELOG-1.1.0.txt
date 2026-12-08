@@ -1,0 +1,13 @@
+1.1.0
+
+- Improved how CrateClerk remembers your skipped writs, completed writs and crate quests. Your existing settings carry over automatically.
+- Added the missing Leatherworking and Tailoring writs to the shopping list.
+- Filled Crates and Notarized Shipping Containers (stamped empty crates) now hand in automatically more reliably.
+- New "Get from bank" button in the plan window. Open your bank and click it to pull out the items you still need.
+- "Buy items for writs" now works when you already have another copy of a writ, for example after finishing the daily.
+- "/clerk scan" checks which writs you've turned in today and updates CrateClerk's records.
+- Made wording clearer in various places.
+- Revised the Shift-click and Ctrl-click functionality and reflected it in the tooltips.
+- Stamp receipt now picks the best-value empty crate you are holding (same ranking as the Crates Each column).
+- Plan and buy shows a warning when a live auction check looks unreliable (big list, short lots, or prices much higher than estimated), with a tip to enter smaller favor/rep goals.
+- Various bug fixes.

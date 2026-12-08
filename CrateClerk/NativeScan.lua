@@ -339,7 +339,7 @@ function ns.StartNativeScan()
         return
     end
     if ns.PriceBook() ~= "Native" then
-        ns.Say("Native AH scan is only used when TSM and Auctionator are not the price book.")
+        ns.Say("Native AH scan is only used when TSM and Auctionator are not the price source.")
         return
     end
     BuildCatalog()

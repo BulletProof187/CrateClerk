@@ -20,6 +20,7 @@ You create the project and upload in the CurseForge author dashboard. Paste Gate
 | Asset | Path |
 |-------|------|
 | Logo (400×400) | `C:\Users\Makar\dev\CrateClerk\docs\curseforge\logo.png` |
+| Listing logo (edge-to-edge, next release) | `C:\Users\Makar\dev\CrateClerk\docs\curseforge\logo-edge.png` — **upload with the next version release on CurseForge** |
 | Zip | `C:\Users\Makar\dev\CrateClerk\dist\CrateClerk-1.0.0.zip` |
 | Changelog paste | `C:\Users\Makar\dev\CrateClerk\docs\curseforge\CHANGELOG-1.0.0.txt` |
 | GitHub release | https://github.com/BulletProof187/CrateClerk/releases/tag/v1.0.0 |
@@ -45,7 +46,7 @@ either TradeSkillMaster or Auctionator.
 What you get
 - Sortable tabs with Crates, Writs and Receipts including best value
 - Skip rows you do not want to include in calculation
-- Shift-click a row to send that shopping list into TSM Shopping
+- Shift/Ctrl-click a row to search the AH or link the item in chat; Plan Search all in TSM for TSM Shopping
 - Buttons to fill a crate or stamp a receipt from items in your bags
 - A Plan and buy tab that builds an optimized shopping list toward a Favor or reputation goal
 - Under TSM: search Shopping with exact items and quantities, and optionally restock from bank and guildbank
@@ -68,6 +69,6 @@ License: MIT
 Automatic Packaging on CurseForge stays **No automatic packaging**. Uploads go through the API via `.github/workflows/release.yml`.
 
 1. Bump TOC `## Version` (`z` bug fix / `y` minor / `x` major).
-2. Add `docs/curseforge/CHANGELOG-x.y.z.txt` and update `CHANGELOG.md`.
+2. Update `CHANGELOG.md` with **full** technical notes (every bug fix). Add `docs/curseforge/CHANGELOG-x.y.z.txt` for CurseForge only in plain end-user language (no IDs, APIs, SavedVariables, or file/function names): on **x/y**, replace individual fixes with one line `Various bug fixes` if any since last release (omit if none); on **z**, list each fix. GitHub Release uses the `CHANGELOG.md` section. (See `.cursor/rules/version-naming.mdc`.)
 3. Commit + push `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. Confirm the Actions run and a new file on https://www.curseforge.com/wow/addons/crateclerk.

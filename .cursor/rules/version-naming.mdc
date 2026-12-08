@@ -16,4 +16,28 @@ BAD: ship a new Plan tab feature as 1.0.1
 GOOD: that feature is 1.1.0; a tint-only fix on top is 1.1.1
 ```
 
-Bump the version in `CrateClerk/CrateClerk.toc` together with changelog files before tagging a release. Do not invent version numbers outside this scheme.
+## Patch notes / changelog
+
+Two outputs per release:
+
+| Audience | File / surface | Bug fixes on **x/y** | Bug fixes on **z** | Tone |
+|---|---|---|---|---|
+| Internal + GitHub | `CHANGELOG.md` (section `## x.y.z`); GitHub Release body | List **every** individual bug fix | List each fix | Detailed and technical (IDs, APIs, file names, SavedVariables OK) |
+| CurseForge only | `docs/curseforge/CHANGELOG-x.y.z.txt` (CF paste / upload) | Do **not** list individual fixes. If ≥1 bug fix since last release, one line `Various bug fixes`; if none, omit that line. Features listed as usual. | List each fix | Accessible end-user language only — **no** technical jargon (`itemID`, `questID`, API names, SavedVariables, function or file names, etc.) |
+
+```text
+CHANGELOG.md / GitHub (1.1.0):
+- Added Plan bank button (Planner.lua).
+- Fixed tint on ready writs.
+- Fixed skip clear on Plan.
+
+CurseForge CHANGELOG-1.1.0.txt:
+- Plan tab: Get from bank moves needed materials from your bank into your bags.
+- Various bug fixes.
+
+z example (1.1.1) — same full fix list on CF, CHANGELOG.md, and GitHub; CF wording stays plain-language.
+```
+
+The release workflow must publish the CurseForge file to CurseForge and the full `CHANGELOG.md` section to the GitHub Release — never the shortened CF text as the GitHub body.
+
+Bump the version in `CrateClerk/CrateClerk.toc` together with both changelog outputs before tagging a release. Do not invent version numbers outside this scheme.

@@ -9,7 +9,493 @@ local buy = { phase = "idle", token = 0 }
 local survey = { on = false, token = 0 }
 local SEARCH_WAIT, PRICE_WAIT, BUY_WAIT, SURVEY_WAIT = 8, 4, 10, 2.5
 local MAX_PASSES = 5
-local RefreshBuy
+local RefreshBuy, RefreshBankButton, Status
+local bankOpen = false
+local withdraw = { on = false, token = 0, moved = {}, waiting = false, fails = 0 }
+local StepWithdraw, FinishWithdraw
+
+-- Forever may expose C_Timer or not; never call a missing timer API.
+local function SafeAfter(seconds, fn)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(seconds, fn)
+        return
+    end
+    if fn then fn() end
+end
+
+local function SetStatus(text)
+    if Status then
+        Status(text)
+    elseif sheet and sheet.status then
+        sheet.status:SetText(text or "")
+    end
+end
+
+function ns.BankMoveActive()
+    return withdraw.on
+end
+
+local function BankIsOpen()
+    if bankOpen then return true end
+    local frame = _G.BankFrame
+    return frame and frame.IsShown and frame:IsShown()
+end
+
+local function PlanBankNeed()
+    if not plan or not plan.lines then return 0 end
+    local n = 0
+    for _, line in ipairs(plan.lines) do
+        if (line.fromBank or 0) > 0 then n = n + 1 end
+    end
+    return n
+end
+
+-- Live bag shortfall capped by bank stock (itemID only). Ignore-bags does not inflate pulls.
+local function LinePullNeed(line)
+    if not line or not line.id or ns.db.planIgnoreBank then return 0 end
+    local bags, bank = ns.CountStock(line.id, true)
+    local short = max(0, (line.need or 0) - (bags or 0))
+    return min(short, bank or 0)
+end
+
+local function BagSlotCount(bag)
+    if GetContainerNumSlots then return GetContainerNumSlots(bag) or 0 end
+    if C_Container and C_Container.GetContainerNumSlots then
+        return C_Container.GetContainerNumSlots(bag) or 0
+    end
+    return 0
+end
+
+-- Option A: classic container APIs first, then C_Container. Every call is existence-checked / pcall'd.
+local function SlotDetail(bag, slot)
+    if GetContainerItemInfo then
+        local ok, texture, count, locked, _, _, _, _, _, _, itemID = pcall(GetContainerItemInfo, bag, slot)
+        if ok then
+            if not itemID and GetContainerItemID then
+                local idOk, id = pcall(GetContainerItemID, bag, slot)
+                if idOk then itemID = id end
+            end
+            if itemID then return itemID, count or 1, locked and true or false end
+            -- Empty slot (or classic API without itemID); try modern API before giving up.
+        end
+    end
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and info then
+            local itemID = info.itemID
+            if not itemID and C_Container.GetContainerItemID then
+                local idOk, id = pcall(C_Container.GetContainerItemID, bag, slot)
+                if idOk then itemID = id end
+            end
+            if not itemID and GetContainerItemID then
+                local idOk, id = pcall(GetContainerItemID, bag, slot)
+                if idOk then itemID = id end
+            end
+            if itemID then return itemID, info.stackCount or 1, info.isLocked and true or false end
+        end
+    end
+    if GetContainerItemID then
+        local ok, itemID = pcall(GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID, 1, false end
+    end
+    if C_Container and C_Container.GetContainerItemID then
+        local ok, itemID = pcall(C_Container.GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID, 1, false end
+    end
+end
+
+local function PickupSlot(bag, slot)
+    if PickupContainerItem then
+        local ok = pcall(PickupContainerItem, bag, slot)
+        if ok then return true end
+    end
+    if C_Container and C_Container.PickupContainerItem then
+        local ok = pcall(C_Container.PickupContainerItem, bag, slot)
+        if ok then return true end
+    end
+    return false
+end
+
+local function SplitSlot(bag, slot, count)
+    if SplitContainerItem then
+        local ok = pcall(SplitContainerItem, bag, slot, count)
+        if ok then return true end
+    end
+    if C_Container and C_Container.SplitContainerItem then
+        local ok = pcall(C_Container.SplitContainerItem, bag, slot, count)
+        if ok then return true end
+    end
+    return false
+end
+
+local function ClearHeld()
+    if ClearCursor then pcall(ClearCursor) end
+end
+
+local function HoldingItem()
+    if CursorHasItem then
+        local ok, held = pcall(CursorHasItem)
+        if ok then return held and true or false end
+    end
+    if GetCursorInfo then
+        local ok, kind = pcall(GetCursorInfo)
+        if ok then return kind == "item" end
+    end
+    return false
+end
+
+local function MaxStack(itemID)
+    if GetItemInfo then
+        local _, _, _, _, _, _, _, stack = GetItemInfo(itemID)
+        if stack and stack > 0 then return stack end
+    end
+    if C_Item and C_Item.GetItemInfo then
+        local _, _, _, _, _, _, _, stack = C_Item.GetItemInfo(itemID)
+        if stack and stack > 0 then return stack end
+    end
+    return 20
+end
+
+local function BankBagList()
+    local list = { BANK_CONTAINER or -1 }
+    -- Bank bag indices sit after player bags + reagent bag. Starting at NUM_BAG_SLOTS+1
+    -- would collide with the reagent bag (often index 5) on Forever/mainline.
+    local reagents = (type(NUM_REAGENTBAG_SLOTS) == "number" and NUM_REAGENTBAG_SLOTS > 0 and NUM_REAGENTBAG_SLOTS)
+        or ((Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil) and 1)
+        or 0
+    local first = (NUM_BAG_SLOTS or 4) + reagents + 1
+    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
+        first = Enum.BagIndex.BankBag_1
+    end
+    local last = first + (NUM_BANKBAGSLOTS or 7) - 1
+    for bag = first, last do list[#list + 1] = bag end
+    if REAGENTBANK_CONTAINER then list[#list + 1] = REAGENTBANK_CONTAINER end
+    return list
+end
+
+local function PlayerBagList()
+    if ns.PlayerBagList then return ns.PlayerBagList() end
+    local list = {}
+    for bag = 0, (NUM_BAG_SLOTS or 4) do list[#list + 1] = bag end
+    return list
+end
+
+local function FindBankStack(itemID)
+    for _, bag in ipairs(BankBagList()) do
+        for slot = 1, BagSlotCount(bag) do
+            local id, count, locked = SlotDetail(bag, slot)
+            if id == itemID and count and count > 0 and not locked then
+                return bag, slot, count
+            end
+        end
+    end
+end
+
+local function FindBagDest(itemID, take)
+    local maxStack = MaxStack(itemID)
+    -- Prefer an incomplete stack of the same item.
+    for _, bag in ipairs(PlayerBagList()) do
+        for slot = 1, BagSlotCount(bag) do
+            local id, count, locked = SlotDetail(bag, slot)
+            if id == itemID and not locked and count and (count + take) <= maxStack then
+                return bag, slot
+            end
+        end
+    end
+    for _, bag in ipairs(PlayerBagList()) do
+        for slot = 1, BagSlotCount(bag) do
+            if not SlotDetail(bag, slot) then
+                return bag, slot
+            end
+        end
+    end
+end
+
+local function ShowInvFull()
+    local msg = _G.ERR_INV_FULL or "Inventory is full."
+    if UIErrorsFrame and UIErrorsFrame.AddMessage then
+        UIErrorsFrame:AddMessage(msg, 1.0, 0.1, 0.1, 1.0)
+    end
+end
+
+local function RefreshPlanCounts()
+    if plan then ns.FinishPlan(plan) end
+    if sheet and sheet.Refresh then sheet:Refresh() end
+    if RefreshBankButton then RefreshBankButton() end
+end
+
+local function WithdrawSummary(reason)
+    local parts, movedN, movedKinds = {}, 0, 0
+    for itemID, qty in pairs(withdraw.moved) do
+        if qty and qty > 0 then
+            movedKinds = movedKinds + 1
+            movedN = movedN + qty
+            parts[#parts + 1] = format("%s x%d", ns.ItemLabel(itemID, "item:" .. itemID), qty)
+        end
+    end
+    -- "Still short" is bag shortfall only (not bank remaining), so a successful pull is not flagged.
+    local short = {}
+    if plan then
+        for _, line in ipairs(plan.lines) do
+            if line and line.id then
+                local bags = select(1, ns.CountStock(line.id, false)) or 0
+                local left = max(0, (line.need or 0) - bags)
+                if left > 0 then
+                    short[#short + 1] = format("%s x%d", ns.ItemLabel(line.id, line.name), left)
+                end
+            end
+        end
+    end
+    local movedText = movedN > 0 and table.concat(parts, ", ") or "nothing"
+    local head
+    if reason == "full" then
+        head = "Stopped: inventory full."
+    elseif reason == "bank" then
+        head = "Stopped: bank closed."
+    elseif reason == "combat" then
+        head = "Stopped: combat."
+    elseif reason == "api" then
+        head = "Stopped: bag API unavailable."
+    elseif #short == 0 then
+        head = format("Withdrew from bank (%d item%s).", movedKinds, movedKinds == 1 and "" or "s")
+    else
+        head = format("Bank withdraw finished (%d moved).", movedN)
+    end
+    if movedN > 0 and reason ~= "done" and reason ~= nil and #short > 0 then
+        return format("%s Moved: %s. Still short: %s.", head, movedText, table.concat(short, ", "))
+    elseif movedN > 0 and #short > 0 then
+        return format("%s Moved: %s. Still short: %s.", head, movedText, table.concat(short, ", "))
+    elseif movedN > 0 then
+        return format("%s Moved: %s.", head, movedText)
+    elseif #short > 0 then
+        return format("%s Still short: %s.", head, table.concat(short, ", "))
+    end
+    return head
+end
+
+FinishWithdraw = function(reason)
+    if not withdraw.on then return end
+    withdraw.on = false
+    withdraw.waiting = false
+    local doneToken = withdraw.token + 1
+    withdraw.token = doneToken
+    ClearHeld()
+    -- Bag/bank counts often lag one frame after a move; refresh UI now, publish summary shortly.
+    pcall(RefreshPlanCounts)
+    if ns.Refresh then pcall(ns.Refresh) end
+    if RefreshBankButton then pcall(RefreshBankButton) end
+    SetStatus("Updating bag counts...")
+    SafeAfter(0.2, function()
+        if withdraw.token ~= doneToken then return end
+        pcall(RefreshPlanCounts)
+        if ns.Refresh then pcall(ns.Refresh) end
+        local summary = WithdrawSummary(reason or "done")
+        SetStatus(summary)
+        if ns.Say then ns.Say(summary) end
+        if RefreshBankButton then pcall(RefreshBankButton) end
+    end)
+end
+
+-- wantHeld=true: wait until the cursor has an item (after bank pickup/split).
+-- wantHeld=false: wait until the cursor is clear (after placing into bags).
+local function AfterSettle(token, wantHeld, fn, failFn)
+    local tries, maxTries = 0, 12
+    local function tick()
+        if withdraw.token ~= token or not withdraw.on then return end
+        tries = tries + 1
+        local held = HoldingItem()
+        if held == wantHeld then
+            fn()
+            return
+        end
+        if tries >= maxTries then
+            if failFn then failFn() else fn() end
+            return
+        end
+        SafeAfter(0.03, tick)
+    end
+    SafeAfter(0.03, tick)
+end
+
+local function RunStepWithdraw()
+    if not withdraw.on then return end
+    local token = withdraw.token
+    if InCombatLockdown and InCombatLockdown() then
+        FinishWithdraw("combat")
+        return
+    end
+    if not BankIsOpen() then
+        FinishWithdraw("bank")
+        return
+    end
+    if not plan then
+        FinishWithdraw("done")
+        return
+    end
+
+    local line, need
+    for _, entry in ipairs(plan.lines) do
+        local pull = LinePullNeed(entry)
+        if pull > 0 then
+            line, need = entry, pull
+            break
+        end
+    end
+    if not line then
+        FinishWithdraw("done")
+        return
+    end
+
+    local bag, slot, stack = FindBankStack(line.id)
+    if not bag then
+        -- Bank count / slot scan may lag after a move — brief retry then finish.
+        SafeAfter(0.15, function()
+            if withdraw.token ~= token or not withdraw.on then return end
+            pcall(RefreshPlanCounts)
+            if LinePullNeed(line) <= 0 or not FindBankStack(line.id) then
+                FinishWithdraw("done")
+            else
+                StepWithdraw()
+            end
+        end)
+        return
+    end
+
+    local take = min(need, stack)
+    local destBag, destSlot = FindBagDest(line.id, take)
+    if not destBag then
+        ShowInvFull()
+        FinishWithdraw("full")
+        return
+    end
+
+    withdraw.waiting = true
+    SetStatus(format("Withdrawing %s x%d...", ns.ItemLabel(line.id, line.name), take))
+    ClearHeld()
+    local ok
+    if take < stack then
+        ok = SplitSlot(bag, slot, take)
+    else
+        ok = PickupSlot(bag, slot)
+    end
+    if not ok then
+        withdraw.waiting = false
+        FinishWithdraw("api")
+        return
+    end
+
+    AfterSettle(token, true, function()
+        if withdraw.token ~= token or not withdraw.on then return end
+        if not HoldingItem() then
+            withdraw.waiting = false
+            withdraw.fails = (withdraw.fails or 0) + 1
+            if withdraw.fails >= 5 then
+                FinishWithdraw("api")
+                return
+            end
+            SafeAfter(0.05, function()
+                if withdraw.token == token and withdraw.on then StepWithdraw() end
+            end)
+            return
+        end
+        if not BankIsOpen() then
+            ClearHeld()
+            FinishWithdraw("bank")
+            return
+        end
+        if InCombatLockdown and InCombatLockdown() then
+            ClearHeld()
+            FinishWithdraw("combat")
+            return
+        end
+        if not PickupSlot(destBag, destSlot) then
+            ClearHeld()
+            FinishWithdraw("api")
+            return
+        end
+        AfterSettle(token, false, function()
+            if withdraw.token ~= token or not withdraw.on then return end
+            if HoldingItem() then
+                -- Destination refused the stack (full / locked). Treat as inventory full.
+                ClearHeld()
+                ShowInvFull()
+                FinishWithdraw("full")
+                return
+            end
+            withdraw.moved[line.id] = (withdraw.moved[line.id] or 0) + take
+            withdraw.waiting = false
+            withdraw.fails = 0
+            -- Brief pause so GetItemCount sees bags before the next pull check.
+            SafeAfter(0.12, function()
+                if withdraw.token ~= token or not withdraw.on then return end
+                pcall(RefreshPlanCounts)
+                StepWithdraw()
+            end)
+        end, function()
+            -- Cursor API never cleared; assume the place succeeded if the bank stack shrank / bags grew.
+            if withdraw.token ~= token or not withdraw.on then return end
+            ClearHeld()
+            withdraw.moved[line.id] = (withdraw.moved[line.id] or 0) + take
+            withdraw.waiting = false
+            withdraw.fails = 0
+            SafeAfter(0.12, function()
+                if withdraw.token ~= token or not withdraw.on then return end
+                pcall(RefreshPlanCounts)
+                StepWithdraw()
+            end)
+        end)
+    end, function()
+        -- Never saw the item on the cursor — retry or stop.
+        if withdraw.token ~= token or not withdraw.on then return end
+        withdraw.waiting = false
+        withdraw.fails = (withdraw.fails or 0) + 1
+        ClearHeld()
+        if withdraw.fails >= 5 then
+            FinishWithdraw("api")
+            return
+        end
+        SafeAfter(0.05, function()
+            if withdraw.token == token and withdraw.on then StepWithdraw() end
+        end)
+    end)
+end
+
+-- pcall every step so a missing Forever API never becomes a raw Lua error in chat.
+StepWithdraw = function()
+    local ok, err = pcall(RunStepWithdraw)
+    if not ok then
+        ClearHeld()
+        if withdraw.on then FinishWithdraw("api") end
+        SetStatus("|cffff4040Bank withdraw stopped.|r")
+        if ns.Say then ns.Say("|cffff4040Bank withdraw failed:|r " .. tostring(err)) end
+    end
+end
+
+local function StartWithdraw()
+    if withdraw.on then return end
+    if InCombatLockdown and InCombatLockdown() then
+        SetStatus("|cffff4040Leave combat before withdrawing from the bank.|r")
+        return
+    end
+    if not BankIsOpen() then
+        SetStatus("|cffff4040Open your bank to withdraw items.|r")
+        if RefreshBankButton then RefreshBankButton() end
+        return
+    end
+    if not plan or PlanBankNeed() <= 0 then
+        SetStatus("No plan materials need withdrawing from the bank.")
+        if RefreshBankButton then RefreshBankButton() end
+        return
+    end
+    if wipe then wipe(withdraw.moved) else withdraw.moved = {} end
+    withdraw.on = true
+    withdraw.waiting = false
+    withdraw.fails = 0
+    withdraw.token = withdraw.token + 1
+    if sheet and sheet.bankButton then sheet.bankButton:Disable() end
+    SetStatus("Withdrawing from bank...")
+    StepWithdraw()
+end
 
 local function Guard(fn)
     local ok, err = pcall(fn)
@@ -27,9 +513,12 @@ local function AddLine(list, itemID, count, name, why, unit)
     if not itemID or count <= 0 then return end
     local line = list.byID[itemID]
     if not line then
-        line = { id = itemID, name = name, need = 0, unit = unit, purposes = {}, seen = {} }
+        -- Catalog/fallback text kept; live GetItemInfo name resolved at UI / TSM boundary.
+        line = { id = itemID, name = ns.ItemLabel(itemID, name) or name, need = 0, unit = unit, purposes = {}, seen = {} }
         list.byID[itemID] = line
         list.lines[#list.lines + 1] = line
+    elseif name and (not line.name or tostring(line.name):match("^item:")) then
+        line.name = ns.ItemLabel(itemID, name) or name
     end
     line.need = line.need + count
     if not line.seen[why] then
@@ -249,8 +738,9 @@ function ns.BuildPlan()
     return ns.FinishPlan(list)
 end
 
-local function Status(text)
-    if sheet then sheet.status:SetText(text or "") end
+-- Assign the forward-declared Status (do not use `local function` here — that would shadow it as nil).
+Status = function(text)
+    if sheet and sheet.status then sheet.status:SetText(text or "") end
 end
 
 local function Still(line)
@@ -429,6 +919,8 @@ local function FinishSurvey()
         end
     end
     plan.liveTotal, plan.unchecked = live, #missing
+    -- Rebuild cycles: StartSurvey sets pass=1; each rebuild does pass = pass + 1.
+    plan.rebuildCount = math.max(0, (survey.pass or 1) - 1)
     local parts = {}
     if survey.replanned and #survey.replanned > 0 then
         parts[#parts + 1] = "|cffff8000rebuilt around: " .. table.concat(survey.replanned, ", ") .. "|r"
@@ -796,6 +1288,25 @@ local function BuildSheet(parent)
     rule:SetPoint("TOPLEFT", inv, "TOPLEFT", 0, 2)
     rule:SetPoint("BOTTOMLEFT", inv, "BOTTOMLEFT", 0, 2)
     panel.invRule = rule
+    -- Scan-reliability warning: 64x64 left of invRule (rule ~82 tall → ~9px clear above/below).
+    local warnIcon = CreateFrame("Button", nil, panel)
+    warnIcon:SetSize(64, 64)
+    warnIcon:SetPoint("RIGHT", rule, "LEFT", -6, 0)
+    warnIcon:EnableMouse(true)
+    warnIcon:Hide()
+    local warnTex = warnIcon:CreateTexture(nil, "ARTWORK")
+    warnTex:SetAllPoints()
+    warnTex:SetTexture("Interface\\AddOns\\CrateClerk\\media\\WarningSign")
+    warnIcon.texture = warnTex
+    warnIcon:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("The list is large, so the prices and availablility may be unreliable. Enter smaller favor/rep goals for more predictable shopping.", 1, 0.82, 0, true)
+        GameTooltip:Show()
+    end)
+    warnIcon:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    panel.scanWarn = warnIcon
     panel.ignore = MakeCheck(inv, "Ignore bags", 10, 0, function(on) ApplyIgnore("planIgnoreBags", on) end)
     panel.ignoreBank = MakeCheck(inv, "Ignore bank", 10, -26, function(on) ApplyIgnore("planIgnoreBank", on) end)
     panel.restock = MakeCheck(inv, "Restock / move from bank", 10, -52, function(on) ns.db.planRestock = on end)
@@ -832,7 +1343,7 @@ local function BuildSheet(parent)
     panel.readyWrits:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Buy items for writs", 1, 0.82, 0)
-        GameTooltip:AddLine("List materials for owned ready writs. Then use Proceed/Buy (or Search all in TSM) on that list. With +dupes, also covers extra owned copies.", 1, 1, 1, true)
+        GameTooltip:AddLine("Show materials for every Craftsman's Writ item in your bags (even if you already turned one in today). Then use Proceed/Buy (or Search all in TSM). With +dupes, also covers extra owned copies.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     panel.readyWrits:SetScript("OnLeave", function()
@@ -946,9 +1457,9 @@ local function BuildSheet(parent)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine(self.line.name, 1, 1, 1)
             if ns.PriceBook() == "TSM" then
-                GameTooltip:AddLine("Use Search all in TSM for the shopping list.", 0.7, 0.7, 0.7)
+                GameTooltip:AddLine("Shift-click: Search TSM for this item, or link it in chat", 0.7, 0.7, 0.7)
             else
-                GameTooltip:AddLine("Shift-click: link this item (AH search if open)", 0.7, 0.7, 0.7)
+                GameTooltip:AddLine("Shift-click: Search AH for item (if open) or link it in chat", 0.7, 0.7, 0.7)
             end
             GameTooltip:Show()
         end)
@@ -958,8 +1469,18 @@ local function BuildSheet(parent)
         row:SetScript("OnClick", function(self)
             if not self.line or not self.line.id then return end
             if IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
-                if ns.PriceBook() == "TSM" then return end
-                ns.InsertItemLink(self.line.id, self.line.name)
+                if ns.PriceBook() == "TSM" then
+                    if ns.ChatEditFocused and ns.ChatEditFocused() then
+                        ns.LinkItemInChat(self.line.id, self.line.name)
+                    else
+                        local label = ns.ItemLabel(self.line.id, self.line.name)
+                        if label and not tostring(label):match("^item:") then
+                            ns.RunShopping({ label })
+                        end
+                    end
+                else
+                    ns.InsertItemLink(self.line.id, self.line.name)
+                end
             end
         end)
         row:Hide()
@@ -989,7 +1510,7 @@ local function BuildSheet(parent)
     ns.UseQuestFont(panel.total, 12)
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.status:SetPoint("BOTTOMLEFT", 16, 16)
-    panel.status:SetPoint("RIGHT", panel, "RIGHT", -280, 0)
+    panel.status:SetPoint("RIGHT", panel, "RIGHT", -360, 0)
     panel.status:SetJustifyH("LEFT")
     ns.UseQuestFont(panel.status, 11)
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -1003,7 +1524,73 @@ local function BuildSheet(parent)
     buyButton:SetPoint("RIGHT", skip, "LEFT", -6, 0)
     buyButton:SetScript("OnClick", function() Guard(BuyClick) end)
     ns.UseButtonFont(buyButton:GetFontString(), 11)
-    panel.buyButton, panel.skip = buyButton, skip
+    local bankButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    bankButton:SetSize(110, 22)
+    bankButton:SetPoint("RIGHT", buyButton, "LEFT", -6, 0)
+    bankButton:SetText("Get from bank")
+    ns.UseButtonFont(bankButton:GetFontString(), 11)
+    bankButton:Disable()
+    bankButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if not BankIsOpen() then
+            GameTooltip:AddLine("Open your bank to withdraw items", 1, 1, 1, true)
+        elseif PlanBankNeed() <= 0 then
+            GameTooltip:AddLine("No plan materials need withdrawing from the bank.", 1, 1, 1, true)
+        else
+            GameTooltip:AddLine("Move required plan materials from bank to bags.", 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    bankButton:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    bankButton:SetScript("OnClick", function()
+        local ok, err = pcall(StartWithdraw)
+        if not ok then
+            ClearHeld()
+            if withdraw.on then pcall(FinishWithdraw, "api") end
+            SetStatus("|cffff4040Bank withdraw failed.|r")
+            if ns.Say then ns.Say("|cffff4040Bank withdraw failed:|r " .. tostring(err)) end
+        end
+    end)
+    panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
+
+    local function PlanScanUnreliable(list)
+        if not list or not list.scanned then return false end
+        if (list.rebuildCount or 0) > 1 then return true end
+        local note = list.checkNote and tostring(list.checkNote):lower() or ""
+        if note:find("still short", 1, true) then return true end
+        for _, line in ipairs(list.lines or {}) do
+            if line.buy and line.buy > 0 and line.est and line.liveTotal
+                and line.liveTotal >= line.est * 1.25 then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function UpdateScanWarn()
+        local icon = panel.scanWarn
+        if not icon then return end
+        if PlanScanUnreliable(plan) then
+            icon:Show()
+        else
+            icon:Hide()
+        end
+    end
+
+    function RefreshBankButton()
+        local btn = panel.bankButton
+        if not btn then return end
+        bankOpen = BankIsOpen()
+        if withdraw.on then
+            btn:Disable()
+        elseif bankOpen and PlanBankNeed() > 0 then
+            btn:Enable()
+        else
+            btn:Disable()
+        end
+    end
 
     function panel:Sync()
         local db = ns.db
@@ -1039,6 +1626,7 @@ local function BuildSheet(parent)
         plan = nil
         Status("")
         self:Refresh()
+        UpdateScanWarn()
     end
 
     local function PricePlanList()
@@ -1053,7 +1641,13 @@ local function BuildSheet(parent)
             end
             ApplyLive(plan)
             plan.scanned = true
-            plan.checkNote = "|cffb4b4bcUsing saved price book. Open the AH and Build list again for a live listing check.|r"
+            plan.rebuildCount = 0
+            -- TSM already has live DB prices; this AH reminder is only for Auctionator/native.
+            if ns.PriceBook() ~= "TSM" then
+                plan.checkNote = "|cffb4b4bcOpen the AH and press the button again for live price check.|r"
+            else
+                plan.checkNote = nil
+            end
             panel:Refresh()
         end
     end
@@ -1071,6 +1665,7 @@ local function BuildSheet(parent)
         wipe(stock)
         wipe(ladders)
         plan = ns.BuildPlan()
+        plan.rebuildCount = 0
         local buying = 0
         for _, line in ipairs(plan.lines) do
             if line.buy > 0 then buying = buying + 1 end
@@ -1103,6 +1698,7 @@ local function BuildSheet(parent)
                 local fromBank = line.fromBank or 0
                 local done = line.buy <= 0 or line.bought >= line.buy
                 local color = line.skipped and "|cffb4b4bc" or (done and "|cff6dff9a") or "|cfffff6e0"
+                line.name = ns.ItemLabel(line.id, line.name) or line.name
                 row.cells.name:SetText(color .. line.name .. "|r")
                 row.cells.why:SetText(table.concat(line.purposes, ", "))
                 row.cells.need:SetText(line.need)
@@ -1118,28 +1714,43 @@ local function BuildSheet(parent)
                 else
                     row.cells.have:SetText(bags > 0 and bags or DIM)
                 end
-                row.cells.buy:SetWidth(COLS[5].width - 6)
-                row.cells.buy:SetJustifyH("RIGHT")
-                row.cells.buy:SetText(line.buy > 0 and (line.bought > 0 and (line.bought .. "/" .. line.buy) or line.buy) or DIM)
-                row.cells.est:SetText(line.buy > 0 and ns.Coins(line.est) or DIM)
-                local live = DIM
-                if line.buy > 0 then
-                    if line.liveTotal and line.liveAvail and line.liveAvail > 0 then
-                        if line.liveAvail < line.buy then
-                            live = format("|cffff8000only %d|r  %s", line.liveAvail, ns.Coins(line.liveTotal))
-                        else
-                            live = ns.Coins(line.liveTotal)
+                -- Buy / Estimate / Listed: bank-covered → note; bags-covered → blank; else prices.
+                local buyW, estW, liveW = COLS[5].width, COLS[6].width, COLS[7].width
+                if line.buy <= 0 and fromBank > 0 then
+                    -- One label centered across Buy + Estimate + Listed.
+                    row.cells.buy:SetWidth(buyW + estW + liveW - 6)
+                    row.cells.buy:SetJustifyH("CENTER")
+                    row.cells.buy:SetText("|cffc4a15aGet items from the bank|r")
+                    row.cells.est:SetText("")
+                    row.cells.live:SetText("")
+                else
+                    row.cells.buy:SetWidth(buyW - 6)
+                    row.cells.buy:SetJustifyH("RIGHT")
+                    if line.buy > 0 then
+                        row.cells.buy:SetText(line.bought > 0 and (line.bought .. "/" .. line.buy) or line.buy)
+                        row.cells.est:SetText(ns.Coins(line.est))
+                        local live = DIM
+                        if line.liveTotal and line.liveAvail and line.liveAvail > 0 then
+                            if line.liveAvail < line.buy then
+                                live = format("|cffff8000only %d|r  %s", line.liveAvail, ns.Coins(line.liveTotal))
+                            else
+                                live = ns.Coins(line.liveTotal)
+                            end
+                        elseif line.liveAvail == 0 then
+                            live = "|cffff4040none|r"
+                        elseif line.unit and line.unit > 0 and (plan.scanned or HasLadder(line.id)) then
+                            live = ns.Coins(line.unit * line.buy)
+                        elseif plan.scanned or survey.on then
+                            live = "|cffb4b4bc?|r"
                         end
-                    elseif line.liveAvail == 0 then
-                        live = "|cffff4040none|r"
-                    elseif line.unit and line.unit > 0 and (plan.scanned or HasLadder(line.id)) then
-                        -- One book price or a lone lot: still show a listed total.
-                        live = ns.Coins(line.unit * line.buy)
-                    elseif plan.scanned or survey.on then
-                        live = "|cffb4b4bc?|r"
+                        row.cells.live:SetText(live)
+                    else
+                        -- Need already covered in bags: leave buy/estimate/listed blank.
+                        row.cells.buy:SetText("")
+                        row.cells.est:SetText("")
+                        row.cells.live:SetText("")
                     end
                 end
-                row.cells.live:SetText(live)
                 row:Show()
             else
                 row.line = nil
@@ -1173,6 +1784,7 @@ local function BuildSheet(parent)
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
+        UpdateScanWarn()
     end
 
     function RefreshBuy()
@@ -1182,6 +1794,7 @@ local function BuildSheet(parent)
             if plan and #(ns.PlanShoppingList(plan)) > 0 then buyButton:Enable() else buyButton:Disable() end
             skip:Disable()
             if sheet then sheet:PaintBuyHighlight() end
+            RefreshBankButton()
             return
         end
         local line = Current()
@@ -1211,20 +1824,20 @@ local function BuildSheet(parent)
             skip:Enable()
         end
         if sheet then sheet:PaintBuyHighlight() end
+        RefreshBankButton()
     end
 
     local function BuyReadyWrits()
-        local byTitle = ns.QuestsForWrits and ns.QuestsForWrits() or {}
+        -- Any owned writ item in bags, even if already turned in today (extra copies)
+        -- or materials already on hand. Skip ticks still exclude.
         local list = Blank("writs", 0)
-        local seenTitle = {}
+        local seen = {}
         for _, order in ipairs(ns.WRITS or {}) do
-            local status = ns.WritStatus(order, byTitle)
-            if status == "ready" then
-                local writID = ns.WritItemID(order)
-                local owned = writID and ns.CountItem(writID) or 0
-                if owned > 0 and not seenTitle[order.title] then
-                    seenTitle[order.title] = true
-                    -- One turn-in per title; +dupes also covers extra owned copies.
+            local writID = ns.WritItemID(order)
+            if writID and not seen[writID] and not ns.IsSkipped("writs", writID) then
+                local owned = ns.CountItem(writID) or 0
+                if owned > 0 then
+                    seen[writID] = true
                     local copies = ns.db.planWritDupes and owned or 1
                     local why = copies > 1 and format("%d writs", copies) or "writ"
                     AddLine(list, order.item, order.count * copies,
@@ -1233,7 +1846,7 @@ local function BuildSheet(parent)
             end
         end
         if #list.lines == 0 then
-            Status("No owned ready writs to buy for.")
+            Status("No writ items in your bags to buy materials for.")
             return
         end
         ResetBuy(true)
@@ -1279,6 +1892,7 @@ local function BuildSheet(parent)
         panel:Sync()
         if plan then ns.FinishPlan(plan) end
         panel:Refresh()
+        RefreshBankButton()
     end)
     ns.auctionSheet = panel
     if ns.ApplyScale then ns.ApplyScale() end
@@ -1366,6 +1980,23 @@ watch:SetScript("OnEvent", function(_, event, ...)
             survey.on = false
             ResetBuy()
         end
+    elseif event == "BANKFRAME_OPENED" then
+        bankOpen = true
+        if RefreshBankButton then RefreshBankButton() end
+    elseif event == "BANKFRAME_CLOSED" then
+        bankOpen = false
+        if withdraw.on then
+            FinishWithdraw("bank")
+        elseif RefreshBankButton then
+            RefreshBankButton()
+        end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        if withdraw.on then FinishWithdraw("combat") end
+    elseif event == "BAG_UPDATE_DELAYED" or event == "BAG_UPDATE" then
+        -- Mid-run: plan counts refresh after each settled move. Full window refresh waits for FinishWithdraw.
+        if not withdraw.on and plan and sheet and sheet:IsShown() then
+            RefreshPlanCounts()
+        end
     end
 end)
 for _, event in ipairs({
@@ -1373,6 +2004,8 @@ for _, event in ipairs({
     "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",
     "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_SHOW_ERROR",
     "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+    "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_REGEN_DISABLED",
+    "BAG_UPDATE_DELAYED", "BAG_UPDATE",
 }) do
     pcall(watch.RegisterEvent, watch, event)
 end

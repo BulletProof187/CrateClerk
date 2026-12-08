@@ -70,27 +70,33 @@ jobs:
               out.write(f"ids={json.dumps(ids)}\n")
           PY
 
+      # Two note outputs (see .cursor/rules/version-naming.mdc):
+      # - CurseForge: docs/curseforge/CHANGELOG-x.y.z.txt (x/y may shorten fixes to "Various bug fixes")
+      # - GitHub: matching ## x.y.z section from CHANGELOG.md (always full fix list)
       - name: Build changelog + metadata
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           GAME_VERSIONS: ${{ steps.cfver.outputs.ids }}
         run: |
-          CHANGELOG_FILE="docs/curseforge/CHANGELOG-${VERSION}.txt"
-          if [ -f "$CHANGELOG_FILE" ]; then
-            cp "$CHANGELOG_FILE" /tmp/changelog.txt
+          CF_FILE="docs/curseforge/CHANGELOG-${VERSION}.txt"
+          if [ -f "$CF_FILE" ]; then
+            cp "$CF_FILE" /tmp/cf-changelog.txt
           else
-            printf 'CrateClerk %s\n' "$VERSION" > /tmp/changelog.txt
+            printf 'CrateClerk %s\n' "$VERSION" > /tmp/cf-changelog.txt
           fi
           python3 <<'PY'
           import json
           import os
+          import re
+          import sys
 
           version = os.environ["VERSION"]
           game_versions = json.loads(os.environ["GAME_VERSIONS"])
-          with open("/tmp/changelog.txt", encoding="utf-8") as f:
-              changelog = f.read()
+
+          with open("/tmp/cf-changelog.txt", encoding="utf-8") as f:
+              cf_changelog = f.read()
           meta = {
-              "changelog": changelog,
+              "changelog": cf_changelog,
               "changelogType": "text",
               "displayName": f"CrateClerk {version}",
               "gameVersions": game_versions,
@@ -98,7 +104,29 @@ jobs:
           }
           with open("/tmp/metadata.json", "w", encoding="utf-8") as f:
               json.dump(meta, f)
-          print(json.dumps(meta, indent=2)[:2000])
+          print("CurseForge changelog preview:")
+          print(cf_changelog[:2000])
+
+          md_path = "CHANGELOG.md"
+          if not os.path.isfile(md_path):
+              print("CHANGELOG.md missing; cannot build GitHub release notes.", file=sys.stderr)
+              sys.exit(1)
+          with open(md_path, encoding="utf-8") as f:
+              md = f.read()
+          pattern = rf"(?ms)^##\s+{re.escape(version)}\s*\n(.*?)(?=^##\s+|\Z)"
+          match = re.search(pattern, md)
+          if not match:
+              print(f"No '## {version}' section in CHANGELOG.md.", file=sys.stderr)
+              sys.exit(1)
+          body = match.group(1).strip()
+          if not body:
+              print(f"'## {version}' section in CHANGELOG.md is empty.", file=sys.stderr)
+              sys.exit(1)
+          gh_body = f"## {version}\n\n{body}\n"
+          with open("/tmp/github-changelog.txt", "w", encoding="utf-8") as f:
+              f.write(gh_body)
+          print("GitHub release notes preview:")
+          print(gh_body[:2000])
           PY
 
       - name: Upload to CurseForge
@@ -120,6 +148,6 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: CrateClerk ${{ steps.ver.outputs.version }}
-          body_path: /tmp/changelog.txt
+          body_path: /tmp/github-changelog.txt
           files: dist/${{ steps.ver.outputs.zip }}
           fail_on_unmatched_files: true

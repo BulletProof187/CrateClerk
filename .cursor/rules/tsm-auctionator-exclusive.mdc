@@ -8,7 +8,7 @@ alwaysApply: true
 TradeSkillMaster, Auctionator, and native Forever AH must not drive the same feature at once. Precedence: **TSM > Auctionator > native**.
 
 - **Prices:** TSM custom price first; else Auctionator’s latest scan; else CrateClerk’s saved native AH scan (`CrateClerkDB.nativePrices`).
-- **Shopping / search fill:** TSM Shopping only when TSM is the book. Do not also push into Auctionator.
+- **Shopping / search fill:** TSM Shopping only from Plan **Search all in TSM** when TSM is the book. Do not also push into Auctionator. Row Shift/Ctrl-click is chat link / native AH search, not TSM Shopping.
 - **Plan buy helpers:** TSM Shopping (+ Restock/Move when that mode is on). Auctionator and native use the confirm Buy window via `C_AuctionHouse`.
 - Do not average, merge, or fall through from a higher tier to a lower one for a single action when the higher tier already succeeded.
 
