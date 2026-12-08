@@ -1225,6 +1225,20 @@ function ns.BuildWindow()
     ns.UseQuestFont(frame.recommend, 10)
     frame.recommend:Hide()
 
+    -- Footer addon version (muted, bottom-right). Keep clear of footer buttons and the
+    -- native recommendation text (also bottom-right). Forever: prefer C_AddOns metadata,
+    -- fall back to ns.ADDON_VERSION (verified against TOC).
+    do
+        local text = "v" .. (ns.AddonVersion and ns.AddonVersion() or ns.ADDON_VERSION or "?")
+        frame.version = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        frame.version:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 18)
+        frame.version:SetJustifyH("RIGHT")
+        frame.version:SetText(text)
+        frame.version:SetTextColor(0.55, 0.55, 0.60)
+        -- Reduce height so it fits the gap above the footer buttons.
+        frame.version:SetScale(0.75)
+    end
+
     local function StyleButton(button)
         local fs = button.GetFontString and button:GetFontString()
         if not fs and button.GetName and button:GetName() then

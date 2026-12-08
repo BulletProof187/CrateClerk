@@ -3,6 +3,21 @@ local ADDON, ns = ...
 
 local floor, format = math.floor, string.format
 
+-- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
+ns.ADDON_VERSION = "1.1.1"
+
+-- Forever 1.60.1: global GetAddOnMetadata is missing; use C_AddOns (pcall — raises on bad name).
+function ns.AddonVersion()
+    local function read(fn)
+        if not fn then return nil end
+        local ok, value = pcall(fn, ADDON, "Version")
+        if ok and value and value ~= "" then return tostring(value) end
+    end
+    return read(GetAddOnMetadata)
+        or read(C_AddOns and C_AddOns.GetAddOnMetadata)
+        or ns.ADDON_VERSION
+end
+
 local function ItemInfo(id)
     if GetItemInfo then return GetItemInfo(id) end
     if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(id) end

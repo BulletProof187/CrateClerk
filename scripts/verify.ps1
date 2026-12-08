@@ -31,6 +31,25 @@ if ($toc -notmatch '(?m)^## SavedVariables:\s*CrateClerkDB\s*$') { Fail "TOC Sav
 if ($toc -notmatch 'TradeSkillMaster') { Fail "TOC must list TradeSkillMaster as optional" } else { Ok "OptionalDeps includes TradeSkillMaster" }
 if ($toc -notmatch 'Auctionator') { Fail "TOC must list Auctionator as optional" } else { Ok "OptionalDeps includes Auctionator" }
 
+if ($toc -match '(?m)^## Version:\s*(\S+)\s*$') {
+    $tocVersion = $Matches[1]
+    Ok "TOC Version $tocVersion"
+    $corePath = Join-Path $addon "Core.lua"
+    $core = Get-Content -Raw $corePath
+    if ($core -match '(?m)ns\.ADDON_VERSION\s*=\s*"([^"]+)"') {
+        $luaVersion = $Matches[1]
+        if ($luaVersion -eq $tocVersion) {
+            Ok "ns.ADDON_VERSION matches TOC ($luaVersion)"
+        } else {
+            Fail "ns.ADDON_VERSION ($luaVersion) must match TOC ## Version ($tocVersion)"
+        }
+    } else {
+        Fail "Core.lua missing ns.ADDON_VERSION string"
+    }
+} else {
+    Fail "TOC missing ## Version"
+}
+
 $luaFiles = Get-ChildItem $addon -Filter *.lua
 $lua = ($luaFiles | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
 if ($lua -match 'RubiCratesNS') { Fail "Lua must not read RubiCratesNS" } else { Ok "No RubiCratesNS" }
