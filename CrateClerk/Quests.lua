@@ -1,4 +1,5 @@
 -- Writ turn-in memory: delivered today, ready to hand in, and quest-id learning.
+-- Internal keys are real writ itemIDs and questIDs; titles are only for learning/UI.
 local ADDON, ns = ...
 
 local format = string.format
@@ -14,22 +15,26 @@ local function ResetDelay()
 end
 
 function ns.WritDone(order)
+    local key = ns.WritKey(order)
+    if not key then return false end
     local book = ns.db and ns.db.done and ns.db.done[CharKey()]
-    local untilWhen = book and book[order.title]
+    local untilWhen = book and book[key]
     return untilWhen ~= nil and untilWhen > time()
 end
 
 function ns.MarkWrit(order, on)
+    local key = ns.WritKey(order)
+    if not key then return end
     local db = ns.db
     db.done[CharKey()] = db.done[CharKey()] or {}
-    db.done[CharKey()][order.title] = on and (time() + ResetDelay()) or nil
+    db.done[CharKey()][key] = on and (time() + ResetDelay()) or nil
 end
 
 function ns.DropExpiredWrits()
     local now = time()
     for _, book in pairs(ns.db.done or {}) do
-        for title, untilWhen in pairs(book) do
-            if untilWhen <= now then book[title] = nil end
+        for key, untilWhen in pairs(book) do
+            if untilWhen <= now then book[key] = nil end
         end
     end
 end
@@ -47,10 +52,14 @@ local function Indexes()
     end
 end
 
+-- learned[questID] = writItemID (number). Legacy string titles are migrated in Boot.
 local function QuestBook()
-    local map = {}
-    for id, title in pairs(ns.db.learned or {}) do map[id] = title end
-    return map
+    return ns.db and ns.db.learned or {}
+end
+
+local function OrderForLearned(value)
+    if type(value) == "number" then return ns.writByItemID[value] end
+    if type(value) == "string" then return ns.writByTitle[value] end
 end
 
 local function LogIndex(questID)
@@ -109,19 +118,24 @@ local function ReadyToHand(questID)
 end
 
 local function QuestsForWrits()
-    local byTitle = {}
-    for questID, title in pairs(QuestBook()) do
-        byTitle[title] = byTitle[title] or {}
-        byTitle[title][#byTitle[title] + 1] = questID
+    local byWrit = {}
+    for questID, writID in pairs(QuestBook()) do
+        local key = type(writID) == "number" and writID or (OrderForLearned(writID) and ns.WritKey(OrderForLearned(writID)))
+        if key then
+            byWrit[key] = byWrit[key] or {}
+            byWrit[key][#byWrit[key] + 1] = questID
+        end
     end
-    return byTitle
+    return byWrit
 end
 ns.QuestsForWrits = QuestsForWrits
 
-function ns.WritStatus(order, byTitle)
+function ns.WritStatus(order, byWrit)
     if ns.WritDone(order) then return "done" end
+    local key = ns.WritKey(order)
+    if not key then return end
     local found
-    for _, questID in ipairs((byTitle or QuestsForWrits())[order.title] or {}) do
+    for _, questID in ipairs((byWrit or QuestsForWrits())[key] or {}) do
         if InLog(questID) then
             if ReadyToHand(questID) then return "ready" end
             found = "short"
@@ -136,15 +150,14 @@ function ns.CheckWritsToday(announce)
         if announce then ns.Say("|cffff4040This client cannot check quest completion.|r") end
         return
     end
-    local known, found = 0, 0
-    for _, title in pairs(QuestBook()) do
-        local order = ns.writByTitle[title]
-        if order then
+    local known, found, seen = 0, 0, {}
+    for questID, value in pairs(QuestBook()) do
+        local order = OrderForLearned(value)
+        local key = order and ns.WritKey(order)
+        if key and not seen[key] then
+            seen[key] = true
             known = known + 1
         end
-    end
-    for questID, title in pairs(QuestBook()) do
-        local order = ns.writByTitle[title]
         if order and flagged(questID) then
             found = found + 1
             ns.MarkWrit(order, true)
@@ -152,9 +165,9 @@ function ns.CheckWritsToday(announce)
     end
     if announce then
         if known == 0 then
-            ns.Say("No writ quests learned yet. Use /clerk scan <from> <to>.")
+            ns.Say("No writ quests learned yet. They learn in the background at login, or when you accept/turn in a writ.")
         else
-            ns.Say(format("Checked %d writ quest(s): %d turned in today.", known, found))
+            ns.Say(format("Scanned %d writ quest(s): %d turned in today.", known, found))
         end
     end
     if ns.Refresh then ns.Refresh() end
@@ -165,9 +178,10 @@ local scanning, quietScan, recheck
 local function LearnQuest(questID, title)
     Indexes()
     local order = title and strict[title:lower()]
-    if not order or ns.db.learned[questID] == order.title then return end
-    ns.db.learned[questID] = order.title
-    if not quietScan then ns.Say(format("Quest %d = %s", questID, order.title)) end
+    local writID = order and ns.WritKey(order)
+    if not writID or ns.db.learned[questID] == writID then return end
+    ns.db.learned[questID] = writID
+    if not quietScan then ns.Say(format("Quest %d = item %d (%s)", questID, writID, order.title)) end
     if not recheck then
         recheck = true
         C_Timer.After(2, function()
@@ -177,15 +191,10 @@ local function LearnQuest(questID, title)
     end
 end
 
-function ns.ScanQuestRange(fromID, toID, quiet)
-    if not (C_QuestLog and C_QuestLog.GetTitleForQuestID) then
-        if not quiet then ns.Say("|cffff4040This client cannot look up quest titles.|r") end
-        return
-    end
-    if not fromID or not toID or toID < fromID or (toID - fromID) > 5000 then
-        ns.Say("Usage: /clerk scan <from> <to>  (at most 5000 ids)")
-        return
-    end
+-- Internal background learning of writ questID -> writ itemID. Not a user slash command.
+function ns.LearnWritQuestRange(fromID, toID, quiet)
+    if not (C_QuestLog and C_QuestLog.GetTitleForQuestID) then return end
+    if not fromID or not toID or toID < fromID or (toID - fromID) > 5000 then return end
     scanning, quietScan = true, quiet and true or false
     for questID = fromID, toID do
         local title = C_QuestLog.GetTitleForQuestID(questID)
@@ -195,15 +204,28 @@ function ns.ScanQuestRange(fromID, toID, quiet)
             C_QuestLog.RequestLoadQuestByID(questID)
         end
     end
-    if not quiet then
-        ns.Say(format("Scanning quests %d-%d. Matches print as they load.", fromID, toID))
-    end
 end
 
 function ns.OnQuestData(questID, success)
     if not scanning or not success then return end
     if C_QuestLog and C_QuestLog.GetTitleForQuestID then
         LearnQuest(questID, C_QuestLog.GetTitleForQuestID(questID))
+    end
+end
+
+function ns.OnQuestAccepted(questID)
+    questID = tonumber(questID)
+    if not questID then return end
+    Indexes()
+    quietScan = true
+    if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local title = C_QuestLog.GetTitleForQuestID(questID)
+        if title then
+            LearnQuest(questID, title)
+        elseif C_QuestLog.RequestLoadQuestByID then
+            C_QuestLog.RequestLoadQuestByID(questID)
+            scanning = true
+        end
     end
 end
 
@@ -223,13 +245,14 @@ function ns.OnQuestTurnedIn(questID)
     end
     lastTitle = nil
     local mapped = QuestBook()[questID]
-    local order = mapped and ns.writByTitle[mapped]
+    local order = OrderForLearned(mapped)
     if not order then
         for _, title in ipairs(titles) do
             order = loose[title:lower()]
             if order then break end
         end
-        if order and questID then ns.db.learned[questID] = order.title end
+        local writID = order and ns.WritKey(order)
+        if writID and questID then ns.db.learned[questID] = writID end
     end
     if ns.db.debug then
         ns.Say(format("turned in %s (%s) -> %s", tostring(questID),
@@ -244,9 +267,11 @@ end
 
 function ns.KnownWritCount()
     local seen, count = {}, 0
-    for _, title in pairs(QuestBook()) do
-        if ns.writByTitle[title] and not seen[title] then
-            seen[title] = true
+    for _, value in pairs(QuestBook()) do
+        local order = OrderForLearned(value)
+        local key = order and ns.WritKey(order)
+        if key and not seen[key] then
+            seen[key] = true
             count = count + 1
         end
     end

@@ -15,33 +15,86 @@ local function ItemCount(id)
     return 0
 end
 
-local function BagCount()
-    return NUM_BAG_SLOTS or 4
-end
-
-local function SlotCount(bag)
-    if GetContainerNumSlots then return GetContainerNumSlots(bag) or 0 end
-    if C_Container and C_Container.GetContainerNumSlots then
-        return C_Container.GetContainerNumSlots(bag) or 0
+-- Forever/mainline player bags: backpack 0, bag slots 1..NUM_BAG_SLOTS, then reagent bag.
+-- Do not stop at NUM_BAG_SLOTS alone — that misses the reagent bag (often index 5).
+local function ReagentBagCount()
+    if type(NUM_REAGENTBAG_SLOTS) == "number" and NUM_REAGENTBAG_SLOTS > 0 then
+        return NUM_REAGENTBAG_SLOTS
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil then
+        return 1
     end
     return 0
 end
 
+local function SlotCount(bag)
+    if GetContainerNumSlots then
+        local ok, n = pcall(GetContainerNumSlots, bag)
+        if ok and type(n) == "number" then return n end
+    end
+    if C_Container and C_Container.GetContainerNumSlots then
+        local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+        if ok and type(n) == "number" then return n end
+    end
+    return 0
+end
+
+-- Bag indices for backpack + equipped bags + reagent bag (not bank).
+function ns.PlayerBagList()
+    local list = {}
+    local seen = {}
+    local function add(bag)
+        bag = tonumber(bag)
+        if bag == nil or seen[bag] then return end
+        seen[bag] = true
+        list[#list + 1] = bag
+    end
+    local numBags = NUM_BAG_SLOTS or 4
+    for bag = 0, numBags do add(bag) end
+    local reagents = ReagentBagCount()
+    if reagents > 0 then
+        for i = 1, reagents do
+            add(numBags + i)
+        end
+    else
+        -- Forever quirk: reagent bag may exist at numBags+1 even when NUM_REAGENTBAG_SLOTS is unset.
+        local probe = numBags + 1
+        if SlotCount(probe) > 0 then add(probe) end
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil then
+        add(Enum.BagIndex.ReagentBag)
+    end
+    return list
+end
+
 local function SlotItem(bag, slot)
-    if GetContainerItemID then return GetContainerItemID(bag, slot) end
+    if GetContainerItemID then
+        local ok, itemID = pcall(GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID end
+    end
     if C_Container and C_Container.GetContainerItemID then
-        return C_Container.GetContainerItemID(bag, slot)
+        local ok, itemID = pcall(C_Container.GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID end
+    end
+    if GetContainerItemInfo then
+        local ok, texture, count, locked, quality, readable, lootable, link, isFiltered, hasNoValue, itemID =
+            pcall(GetContainerItemInfo, bag, slot)
+        if ok and itemID then return itemID end
+    end
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and info and info.itemID then return info.itemID end
     end
 end
 
 local function SlotStack(bag, slot)
-    if C_Container and C_Container.GetContainerItemInfo then
-        local info = C_Container.GetContainerItemInfo(bag, slot)
-        return (info and info.stackCount) or 1
-    end
     if GetContainerItemInfo then
-        local _, count = GetContainerItemInfo(bag, slot)
-        return count or 1
+        local ok, texture, count = pcall(GetContainerItemInfo, bag, slot)
+        if ok and count then return count end
+    end
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and info then return info.stackCount or 1 end
     end
     return 1
 end
@@ -178,8 +231,11 @@ function ns.CountStock(itemID, withBank)
 end
 
 function ns.ItemLabel(itemID, fallback)
+    itemID = tonumber(itemID)
     local name = itemID and ItemInfo(itemID)
-    return name or fallback
+    if name then return name end
+    if itemID then ns.RequestLoad(itemID) end
+    return fallback or (itemID and ("item:" .. itemID)) or nil
 end
 
 function ns.CountItem(itemID)
@@ -348,36 +404,50 @@ end
 ns.seenWritName = {}
 
 local function RememberWritItem(itemID)
+    local order = ns.writByItemID[itemID]
     local name = ItemInfo(itemID)
+    if name then ns.seenWritName[itemID] = name end
+    if order then
+        order.foundID = itemID
+        return order
+    end
     if not name then return end
-    ns.seenWritName[itemID] = name
-    local order = ns.writByTitle[name]
-    if order then order.foundID = itemID end
+    order = ns.writByTitle[name]
+    if order then
+        order.foundID = itemID
+        if not order.staticID then
+            order.staticID = itemID
+            ns.writByItemID[itemID] = order
+        end
+    end
     return order
 end
 
 function ns.ScanWritItems()
+    for _, order in ipairs(ns.WRITS) do
+        local id = order.staticID
+        if id and not ns.seenWritName[id] then
+            if not RememberWritItem(id) then ns.RequestLoad(id) end
+        end
+    end
     for itemID = ns.WRIT_SCAN_MIN, ns.WRIT_SCAN_MAX do
-        if not ns.seenWritName[itemID] and not RememberWritItem(itemID) then
-            if C_Item and C_Item.RequestLoadItemDataByID then
-                C_Item.RequestLoadItemDataByID(itemID)
-            end
+        if not ns.seenWritName[itemID] and not ns.writByItemID[itemID] then
+            if not RememberWritItem(itemID) then ns.RequestLoad(itemID) end
         end
     end
 end
 
 function ns.NoteWritItem(itemID)
-    if not itemID or itemID < ns.WRIT_SCAN_MIN or itemID > ns.WRIT_SCAN_MAX then return end
-    if ns.seenWritName[itemID] then return end
+    if not itemID then return end
+    if itemID < ns.WRIT_SCAN_MIN or itemID > ns.WRIT_SCAN_MAX then
+        if not ns.writByItemID[itemID] then return end
+    end
+    if ns.seenWritName[itemID] and ns.writByItemID[itemID] then return end
     return RememberWritItem(itemID)
 end
 
 function ns.WritItemID(order)
-    if order.foundID then return order.foundID end
-    local published = order.staticID
-    if published and (ns.seenWritName[published] == nil or ns.seenWritName[published] == order.title) then
-        return published
-    end
+    return ns.WritKey(order)
 end
 
 function ns.ScoreWrit(order)
@@ -395,7 +465,8 @@ function ns.ScoreWrit(order)
         row.sum = row.writ + row.materials
         row.each = row.sum / row.rep
     end
-    if ns.IsSkipped("writs", order.title) then
+    local skipKey = ns.WritKey(order)
+    if skipKey and ns.IsSkipped("writs", skipKey) then
         row.skipped = true
         row.sum, row.each = nil, nil
     end
@@ -454,7 +525,7 @@ end
 
 function ns.WalkBags()
     local held = {}
-    for bag = 0, BagCount() do
+    for _, bag in ipairs(ns.PlayerBagList()) do
         for slot = 1, SlotCount(bag) do
             local itemID = SlotItem(bag, slot)
             if itemID then
@@ -474,21 +545,57 @@ function ns.WalkBags()
     return held
 end
 
+-- Same copper-per-Favor math as Crates tab ScoreCrate.each (lowest is best).
+-- Does not apply the Crates-tab Skip wipe — Stamp uses Receipts skips only.
+local function HeldCrateEach(crate)
+    local favor, coin = Payout(crate)
+    local empty = ns.PriceOf(crate.id)
+    if not empty or not favor or favor <= 0 then return nil, empty end
+    local fillCost
+    for _, bundle in ipairs(crate.bundles) do
+        local unit = ns.PriceOf(bundle.id)
+        if unit then
+            local cost = unit * bundle.count
+            if not fillCost or cost < fillCost then fillCost = cost end
+        end
+    end
+    if not fillCost then return nil, empty end
+    return (empty + fillCost - (coin or 0)) / favor, empty
+end
+
+-- Stamp receipt target: held empty crate with the lowest Crates-tab "Each".
+-- Prefers priced each; ties → lower empty price, then first bag/slot found.
+-- If no held crate has Each, falls back to lowest empty AH price (never treats missing price as 0).
 function ns.CheapestHeldCrate()
-    local best, bag, slot, price
-    for container = 0, BagCount() do
+    local best, bag, slot, bestEach, bestEmpty
+    local fall, fallBag, fallSlot, fallEmpty
+    for _, container in ipairs(ns.PlayerBagList()) do
         for slotIndex = 1, SlotCount(container) do
             local itemID = SlotItem(container, slotIndex)
             local crate = itemID and ns.crateByID[itemID]
             if crate and not ns.IsSkipped("receipts", crate.id) then
-                local worth = ns.PriceOf(itemID) or 0
-                if not price or worth < price then
-                    best, bag, slot, price = crate, container, slotIndex, worth
+                local each, empty = HeldCrateEach(crate)
+                if each then
+                    if not bestEach
+                        or each < bestEach
+                        or (each == bestEach and empty and bestEmpty and empty < bestEmpty) then
+                        best, bag, slot, bestEach, bestEmpty = crate, container, slotIndex, each, empty
+                    end
+                elseif not best then
+                    -- Unpriced / incomplete Each: only used if nothing with Each is held.
+                    if empty then
+                        if not fallEmpty or empty < fallEmpty then
+                            fall, fallBag, fallSlot, fallEmpty = crate, container, slotIndex, empty
+                        end
+                    elseif not fall then
+                        fall, fallBag, fallSlot = crate, container, slotIndex
+                    end
                 end
             end
         end
     end
-    return best, bag, slot, price
+    if best then return best, bag, slot, bestEach end
+    return fall, fallBag, fallSlot, fallEmpty
 end
 
 function ns.BestHeldFill()

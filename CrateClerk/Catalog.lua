@@ -8,7 +8,12 @@ ns.RECEIPT_LABEL = "Forged Delivery Receipt"
 ns.RECEIPT_FAVOR = 15
 ns.RECEIPT_REP = 50
 ns.RECEIPT_COIN = 100
+-- Stamp receipt (Forged Delivery Receipt) on an empty Waylaid Crate → this item; hand in via Crate Return.
+ns.NOTARIZED_ITEM = 262917
+ns.NOTARIZED_LABEL = "Notarized Shipping Container"
+ns.CRATE_RETURN_QUEST = 93862
 ns.WRIT_SCAN_MIN, ns.WRIT_SCAN_MAX = 264000, 264200
+-- Background writ questID learning range at login (not a user slash command).
 ns.QUEST_SCAN_MIN, ns.QUEST_SCAN_MAX = 94200, 94370
 
 ns.RANK = {
@@ -239,70 +244,70 @@ local RAW = {
             { 264042, 7358, 1, "Pilferer's Gloves" },
             { 264044, 4252, 1, "Dark Leather Shoulders" },
             { 264043, 7371, 1, "Heavy Quiver" },
-            { nil, 4254, 1, "Barbaric Gloves" },
+            { 264045, 4254, 1, "Barbaric Gloves" },
         },
         Expert = {
-            { nil, 5965, 1, "Guardian Cloak" },
-            { nil, 7378, 1, "Dusky Bracers" },
-            { nil, 8174, 1, "Comfortable Leather Hat" },
-            { nil, 7391, 1, "Swift Boots" },
-            { nil, 8192, 1, "Nightscape Shoulders" },
-            { nil, 8189, 1, "Turtle Scale Breastplate" },
-            { nil, 8200, 1, "Big Voodoo Robe" },
-            { nil, 8210, 1, "Wild Leather Shoulders" },
-            { nil, 8201, 1, "Big Voodoo Mask" },
-            { nil, 8214, 1, "Wild Leather Helmet" },
-            { nil, 8217, 1, "Quickdraw Quiver" },
-            { nil, 8218, 1, "Thick Leather Ammo Pouch" },
+            { 264093, 5965, 1, "Guardian Cloak" },
+            { 264094, 7378, 1, "Dusky Bracers" },
+            { 264092, 8174, 1, "Comfortable Leather Hat" },
+            { 264098, 7391, 1, "Swift Boots" },
+            { 264099, 8192, 1, "Nightscape Shoulders" },
+            { 264102, 8189, 1, "Turtle Scale Breastplate" },
+            { 264101, 8200, 1, "Big Voodoo Robe" },
+            { 264096, 8210, 1, "Wild Leather Shoulders" },
+            { 264100, 8201, 1, "Big Voodoo Mask" },
+            { 264095, 8214, 1, "Wild Leather Helmet" },
+            { 264097, 8217, 1, "Quickdraw Quiver" },
+            { 264103, 8218, 1, "Thick Leather Ammo Pouch" },
         },
         Artisan = {
-            { nil, 15084, 1, "Wicked Leather Bracers" },
-            { nil, 15092, 1, "Runic Leather Bracers" },
-            { nil, 15071, 1, "Frostsaber Boots" },
-            { nil, 15053, 1, "Volcanic Breastplate" },
-            { nil, 15087, 1, "Wicked Leather Pants" },
-            { nil, 18258, 1, "Gordok Ogre Suit" },
-            { nil, 15094, 1, "Runic Leather Headband" },
-            { nil, 15075, 1, "Chimeric Vest" },
-            { nil, 15080, 1, "Heavy Scorpid Helm" },
+            { 264147, 15084, 1, "Wicked Leather Bracers" },
+            { 264150, 15092, 1, "Runic Leather Bracers" },
+            { 264151, 15071, 1, "Frostsaber Boots" },
+            { 264145, 15053, 1, "Volcanic Breastplate" },
+            { 264143, 15087, 1, "Wicked Leather Pants" },
+            { 264144, 18258, 1, "Gordok Ogre Suit" },
+            { 264146, 15094, 1, "Runic Leather Headband" },
+            { 264148, 15075, 1, "Chimeric Vest" },
+            { 264149, 15080, 1, "Heavy Scorpid Helm" },
         },
     },
     Tailoring = {
         Journeyman = {
-            { nil, 4313, 1, "Red Woolen Boots" },
-            { nil, 10048, 1, "Colorful Kilt" },
-            { nil, 6263, 1, "Blue Overalls" },
-            { nil, 6264, 1, "Greater Adept's Robe" },
-            { nil, 4317, 1, "Phoenix Pants" },
-            { nil, 5766, 1, "Lesser Wizard's Robe" },
-            { nil, 7048, 1, "Azure Silk Hood" },
-            { nil, 4321, 1, "Spider Silk Slippers" },
-            { nil, 4245, 1, "Small Silk Pack" },
+            { 264052, 4313, 1, "Red Woolen Boots" },
+            { 264053, 10048, 1, "Colorful Kilt" },
+            { 264048, 6263, 1, "Blue Overalls" },
+            { 264054, 6264, 1, "Greater Adept's Robe" },
+            { 264051, 4317, 1, "Phoenix Pants" },
+            { 264047, 5766, 1, "Lesser Wizard's Robe" },
+            { 264049, 7048, 1, "Azure Silk Hood" },
+            { 264055, 4321, 1, "Spider Silk Slippers" },
+            { 264050, 4245, 1, "Small Silk Pack" },
         },
         Expert = {
-            { nil, 7061, 1, "Earthen Silk Belt" },
-            { nil, 7063, 1, "Crimson Silk Robe" },
-            { nil, 4329, 1, "Star Belt" },
-            { nil, 9998, 1, "Black Mageweave Vest" },
-            { nil, 10008, 1, "White Bandit Mask" },
-            { nil, 10052, 1, "Orange Martial Shirt" },
-            { nil, 10004, 1, "Shadoweave Robe" },
-            { nil, 10009, 1, "Red Mageweave Pants" },
-            { nil, 10050, 1, "Mageweave Bag" },
-            { nil, 10023, 1, "Shadoweave Gloves" },
-            { nil, 22246, 1, "Enchanted Mageweave Pouch" },
-            { nil, 10042, 1, "Cindercloth Robe" },
+            { 264115, 7061, 1, "Earthen Silk Belt" },
+            { 264106, 7063, 1, "Crimson Silk Robe" },
+            { 264109, 4329, 1, "Star Belt" },
+            { 264110, 9998, 1, "Black Mageweave Vest" },
+            { 264113, 10008, 1, "White Bandit Mask" },
+            { 264112, 10052, 1, "Orange Martial Shirt" },
+            { 264107, 10004, 1, "Shadoweave Robe" },
+            { 264111, 10009, 1, "Red Mageweave Pants" },
+            { 264104, 10050, 1, "Mageweave Bag" },
+            { 264105, 10023, 1, "Shadoweave Gloves" },
+            { 264108, 22246, 1, "Enchanted Mageweave Pouch" },
+            { 264114, 10042, 1, "Cindercloth Robe" },
         },
         Artisan = {
-            { nil, 10036, 1, "Tuxedo Jacket" },
-            { nil, 10025, 1, "Shadoweave Mask" },
-            { nil, 14046, 1, "Runecloth Bag" },
-            { nil, 21340, 1, "Soul Pouch" },
-            { nil, 14141, 1, "Ghostweave Vest" },
-            { nil, 22251, 1, "Cenarion Herb Bag" },
-            { nil, 13864, 1, "Runecloth Boots" },
-            { nil, 14108, 1, "Felcloth Boots" },
-            { nil, 14130, 1, "Wizardweave Turban" },
+            { 264155, 10036, 1, "Tuxedo Jacket" },
+            { 264158, 10025, 1, "Shadoweave Mask" },
+            { 264153, 14046, 1, "Runecloth Bag" },
+            { 264160, 21340, 1, "Soul Pouch" },
+            { 264159, 14141, 1, "Ghostweave Vest" },
+            { 264157, 22251, 1, "Cenarion Herb Bag" },
+            { 264154, 13864, 1, "Runecloth Boots" },
+            { 264156, 14108, 1, "Felcloth Boots" },
+            { 264152, 14130, 1, "Wizardweave Turban" },
         },
     },
 }
@@ -310,6 +315,7 @@ local RAW = {
 
 ns.WRITS = {}
 ns.writByTitle = {}
+ns.writByItemID = {}
 ns.crateByID = {}
 ns.crateByName = {}
 local professions = { "Alchemy", "Blacksmithing", "Engineering", "Leatherworking", "Tailoring" }
@@ -330,6 +336,7 @@ for _, trade in ipairs(professions) do
             }
             ns.WRITS[#ns.WRITS + 1] = order
             ns.writByTitle[order.title] = order
+            if order.staticID then ns.writByItemID[order.staticID] = order end
         end
     end
 end
@@ -337,5 +344,11 @@ for _, crate in ipairs(ns.CRATES) do
     crate.fullName = "Waylaid Crate: " .. crate.name
     ns.crateByID[crate.id] = crate
     ns.crateByName[crate.fullName] = crate
+end
+
+-- Real writ itemID used for skips, done-today, and learned quest bindings.
+function ns.WritKey(order)
+    if not order then return nil end
+    return order.staticID or order.foundID
 end
 

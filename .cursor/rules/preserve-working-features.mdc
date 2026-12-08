@@ -9,7 +9,7 @@ The current addon already works. These features are the baseline and stay as the
 
 1. Writ rows show when a writ is short an item, ready to hand in, or turned in today. Alt-click marks the row turned in today, or undoes that. The Writs footer shows `Ready: +N rep`.
 2. The Skip column on Crates, Writs, and Receipts. A ticked entry is left out of every other calculation. "Clear skips" clears the ticks of the open tab.
-3. Shift-click on a row fills TSM's auction search box with that shopping list. It does not print the list to chat, and it does not search Auctionator.
+3. Shift-click on a row searches the AH for that writ/crate (if open) or inserts its item link in chat; Ctrl-click does the related item (materials / cheapest fill / receipt). Plan's **Search all in TSM** button is the TSM Shopping fill path.
 
 Add new behavior beside these paths. Change a working path only when the request names that feature.
 
@@ -19,7 +19,7 @@ row:SetScript("OnClick", function()
     OpenMyNewPanel(row.key)
 end)
 
--- GOOD: the new button is separate; shift-click still runs the TSM search
+-- GOOD: the new button is separate; shift-click still links / AH-searches the row item
 button:SetScript("OnClick", function()
     OpenMyNewPanel(row.key)
 end)

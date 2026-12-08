@@ -11,7 +11,7 @@ Standalone addon on WoW Forever (Interface 16001). The addon lives in the `Crate
 - Do not depend on RubiCrates. No `## Dependencies: RubiCrates`, no `_G.RubiCratesNS`, and no `RubiCratesDB`.
 - Persist this addon's data only in `CrateClerkDB`, declared as `## SavedVariables: CrateClerkDB`.
 - Optional dependencies are TradeSkillMaster and Auctionator. Prices use TSM first, then Auctionator's latest scan, then CrateClerk's saved native AH scan.
-- Shift-click fills the TSM Shopping search box when TSM is the book. Under Auctionator/native it links the item (AH search if open). It does not print a shopping list to chat.
+- Shift-click / Ctrl-click rows: AH search by itemID when the AH is open, otherwise insert the item link in chat. Plan **Search all in TSM** fills TSM Shopping when TSM is the price source.
 
 ```lua
 -- BAD: writes into another addon's saved table

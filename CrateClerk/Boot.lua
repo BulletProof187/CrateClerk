@@ -33,6 +33,7 @@ local function Fresh()
         skip = { crates = {}, writs = {}, receipts = {} },
         done = {},
         learned = {},
+        crateQuestIDs = {},
         rewardFixes = {},
     }
 end
@@ -52,10 +53,56 @@ local function FillDefaults(saved, defaults)
     end
 end
 
+-- One-shot: title / string keys -> real writ itemIDs in skip, done, and learned.
+local function MigrateIdKeys(db)
+    if db.idKeys then return end
+    local byTitle = {}
+    for _, order in ipairs(ns.WRITS or {}) do
+        local id = order.staticID
+        if id then byTitle[order.title] = id end
+    end
+    local function Resolve(key)
+        local asNumber = tonumber(key)
+        if asNumber and ns.writByItemID and ns.writByItemID[asNumber] then return asNumber end
+        return byTitle[key]
+    end
+
+    if db.skip and db.skip.writs then
+        local neu = {}
+        for key, on in pairs(db.skip.writs) do
+            if on then
+                local id = Resolve(key)
+                if id then neu[id] = true end
+            end
+        end
+        db.skip.writs = neu
+    end
+
+    for char, book in pairs(db.done or {}) do
+        if type(book) == "table" then
+            local neu = {}
+            for key, untilWhen in pairs(book) do
+                local id = Resolve(key)
+                if id then neu[id] = untilWhen end
+            end
+            db.done[char] = neu
+        end
+    end
+
+    for questID, value in pairs(db.learned or {}) do
+        if type(value) == "string" then
+            db.learned[questID] = byTitle[value]
+        end
+    end
+
+    db.idKeys = 1
+end
+
 local function InitDB()
     CrateClerkDB = CrateClerkDB or {}
     FillDefaults(CrateClerkDB, Fresh())
     ns.db = CrateClerkDB
+    MigrateIdKeys(ns.db)
     ns.DropExpiredWrits()
 end
 
@@ -66,12 +113,11 @@ local function Help()
     ns.Say("/clerk source <TSM price> - for example dbmarket, or reset")
     ns.Say("/clerk reward <rank> <plain|made> <favor> [silver]")
     ns.Say("/clerk reward reset - clear reward corrections")
-    ns.Say("/clerk check - mark writs turned in today")
-    ns.Say("/clerk scan <from> <to> - learn writ quest titles")
+    ns.Say("/clerk scan - mark writs turned in today")
     ns.Say("/clerk debug - print writ turn-in matching")
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
-        ns.Say("Shift-click a row for TSM Shopping, or under Auctionator/native to link an item into chat/AH search.")
+        ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
 end
 
 local function PrintBest(limit)
@@ -156,11 +202,8 @@ SlashCmdList.CRATECLERK = function(message)
         ns.Say(string.format("%s %s crates now give %s Favor%s.", rank, kind, favor,
             tonumber(silver) and (" + " .. silver .. "s") or ""))
         ns.Refresh()
-    elseif command == "check" then
-        ns.CheckWritsToday(true)
     elseif command == "scan" then
-        local fromID, toID = rest:match("^(%d+)%s+(%d+)$")
-        ns.ScanQuestRange(tonumber(fromID), tonumber(toID), false)
+        ns.CheckWritsToday(true)
     elseif command == "debug" then
         ns.db.debug = not ns.db.debug
         ns.Say("Turn-in debug: " .. (ns.db.debug and "on" or "off"))
@@ -209,12 +252,18 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
                 ns.Say("|cffff8a80No saved AH prices yet. Open the auction house and run AH scan, or enable TSM / Auctionator.|r")
             end
             ns.CheckWritsToday(false)
+            -- Background writ questID learning (no user slash). Crate questIDs learn in Handin.
             if ns.KnownWritCount() < #ns.WRITS then
-                ns.ScanQuestRange(ns.QUEST_SCAN_MIN, ns.QUEST_SCAN_MAX, true)
+                ns.LearnWritQuestRange(ns.QUEST_SCAN_MIN, ns.QUEST_SCAN_MAX, true)
             end
         end)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
-        if ns.NoteWritItem(arg1) then ns.Refresh() end
+        local id = tonumber(arg1)
+        if ns.NoteWritItem(id) then
+            ns.Refresh()
+        elseif id and (ns.crateByID[id] or ns.writByItemID[id]) then
+            ns.Refresh()
+        end
     elseif event == "QUEST_COMPLETE" then
         ns.NoteQuestTitle(GetTitleText and GetTitleText() or nil)
     elseif event == "QUEST_TURNED_IN" then
@@ -223,8 +272,17 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         ns.OnQuestData(arg1, arg2)
     elseif event == "PLAYER_REGEN_DISABLED" then
         if ns.ParkHandButton then ns.ParkHandButton() end
-    elseif event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "PLAYER_REGEN_ENABLED"
-        or event == "BAG_UPDATE_DELAYED" or event == "CURRENCY_DISPLAY_UPDATE"
+    elseif event == "QUEST_ACCEPTED" then
+        -- Forever may pass (questLogIndex, questID) or (questID).
+        local questID = tonumber(arg2) or tonumber(arg1)
+        if ns.OnQuestAccepted then ns.OnQuestAccepted(questID) end
+        ns.Refresh()
+    elseif event == "BAG_UPDATE_DELAYED" then
+        -- Skip full redraw while Get from bank is mid-run; withdraw refreshes when it settles.
+        if ns.BankMoveActive and ns.BankMoveActive() then return end
+        ns.Refresh()
+    elseif event == "QUEST_REMOVED" or event == "PLAYER_REGEN_ENABLED"
+        or event == "CURRENCY_DISPLAY_UPDATE"
         or event == "PLAYER_LEVEL_UP" or event == "UPDATE_FACTION" then
         ns.Refresh()
     end

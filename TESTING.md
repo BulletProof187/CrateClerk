@@ -12,15 +12,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-forever.ps1
 
 Disable other crate hand-in addons (for example RubiCrates) while testing, so two hand-in scripts are not both running.
 
+**Auto hand-in (Options on):** sealed Waylaid crate quests and Crate Return (Notarized Shipping Container after Stamp receipt) only. Hold Shift to pause. Shipping Label and Craftsman's Writs are never auto-handed-in.
+
 ## In-game (WoW: Forever)
 
 1. `/reload` — no Lua errors. `/clerk` opens and closes the window. `/crateclerk` does the same.
-2. `/clerk help` — lists best, source, reward, check, scan, debug, tsmdebug, and tsmbox.
+2. `/clerk help` — lists best, source, reward, scan, debug, tsmdebug, and tsmbox.
 3. Crates, Writs, and Receipts — a Skip tick drops that row from the costs. **Clear skips** clears the open tab only. Type in the filter above the table (placeholder `Filter by name or related items`); matching is live and case-insensitive. Plan and buy has no filter. Ready/skip math still counts filtered-out rows.
-4. Writs — a row that is short, ready, or turned in today is tinted. Alt-click marks it turned in today, or undoes that. `/clerk check` marks writs turned in today.
+4. Writs — a row that is short, ready, or turned in today is tinted. Alt-click marks it turned in today, or undoes that. `/clerk scan` marks writs turned in today.
 5. Writs footer — `Ready: +N rep` matches ready, non-skipped writs. The footer is hidden on Crates and Receipts. Skipping a ready writ lowers N.
-6. With TSM Shopping open, Shift-click a row — the search box fills. Chat does not get the shopping list. Auctionator is not searched.
-7. `/clerk tsmdebug` with Shopping open — at least one candidate EditBox is listed.
-8. Options — the scale slider resizes the main window. The slider itself stays still.
-9. Plan and buy — Build list for Favor/rep. With TSM: Search in TSM. Without TSM: Buy opens the confirm window (AH must be open). Buy ready writs / +dupes.
-10. Native mode (no TSM/Auctionator) — center warning until first AH scan; footer AH scan left of Clear skips; recommendation bottom-right; both scan buttons grey when AH is closed.
+6. Receipts **Stamp receipt** / Crates **Fill crate**: enable and click with the empty crate in backpack, a normal bag, **or the reagent bag** (secure target uses that bag/slot). Stamp tooltip includes “Stamps the best value crate in the inventory.” With several empty crates held, Stamp targets the one with the lowest Crates-tab **Each**.
+7. Shift/Ctrl-click rows:
+   - **Auctionator / native:** Shift = writ/crate (AH search if open, else chat link). Ctrl = related item (materials / cheapest fill / receipt). Plan Shift only.
+   - **TSM:** Shift = Shopping for writ/crate + related (or link primary in chat if chat is focused). Ctrl = link related item in chat only. Plan Shift = Shopping for that line item (or link in chat if focused); no Ctrl tip.
+   - Plan **Search all in TSM** still fills TSM Shopping for the whole buy list.
+8. `/clerk tsmdebug` with Shopping open — at least one candidate EditBox is listed.
+9. Options — the scale slider resizes the main window. The slider itself stays still.
+10. Plan and buy — Build list for Favor/rep. With TSM: Search in TSM. Without TSM: Buy opens the confirm window (AH must be open). Buy ready writs / +dupes. After a live AH check, a yellow warning icon left of Ignore bags / bank / Restock when the scan rebuilt more than once, still short, or Listed ≥25% over Estimate; tooltip keeps the “availablility” spelling and tips “Enter smaller favor/rep goals for more predictable shopping”; icon hides when the plan clears/rebuilds cleanly.
+11. Native mode (no TSM/Auctionator) — center warning until first AH scan; footer AH scan left of Clear skips; recommendation bottom-right; both scan buttons grey when AH is closed.

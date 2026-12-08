@@ -1,5 +1,5 @@
 -- Dark window with the rounded border picture. Bottom tabs stay real tabs.
--- Shift-click: TSM Shopping list, or under Auctionator/native an item chat/AH link.
+-- Shift/Ctrl row clicks: chat link or AH search by itemID (same on every tab).
 local ADDON, ns = ...
 
 local format = string.format
@@ -331,7 +331,7 @@ local function OnItemTip(tip, itemID, itemName)
         AddCrateTip(tip, ns.ScoreCrate(crate), true)
         return
     end
-    local order = itemName and ns.writByTitle[itemName]
+    local order = (itemID and ns.writByItemID[itemID]) or (itemName and ns.writByTitle[itemName])
     if order then AddWritTip(tip, ns.ScoreWrit(order), true) end
 end
 
@@ -355,37 +355,26 @@ function ns.HookItemTips()
     if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
 end
 
-local function ColumnKeyAt(row, cols)
-    if not (row and cols and row.GetLeft) then return nil end
-    local left = row:GetLeft()
-    if not left then return nil end
-    local scale = row:GetEffectiveScale() or 1
-    local cursorX = GetCursorPosition() / scale
-    local x = cursorX - left
-    local cx = 0
-    for _, col in ipairs(cols) do
-        if x >= cx and x < cx + col.width then return col.key end
-        cx = cx + col.width
-    end
-end
-
-local function LinkTargetForColumn(page, record, colKey, ctrl)
-    if not (record and colKey) then return nil end
-    if page == "crates" then
-        if colKey == "name" and record.crate then
-            return record.crate.id, record.crate.fullName or record.crate.name
-        end
-        if colKey == "fillName" then
-            local fill = record.best or (record.choices and record.choices[1])
-            if fill then return fill.id, fill.label end
-        end
-    elseif page == "writs" and colKey == "name" and record.order then
+-- Shift = writ/crate (or plan line). Ctrl = materials / cheapest fill / receipt stamp.
+local function RowLinkTarget(page, record, ctrl)
+    if not record then return nil end
+    if page == "writs" and record.order then
         if ctrl then
             return record.order.item, record.order.label
         end
         local writID = record.writID or (ns.WritItemID and ns.WritItemID(record.order))
         return writID, record.order.title
-    elseif page == "receipts" and colKey == "name" and record.crate then
+    elseif page == "crates" and record.crate then
+        if ctrl then
+            local fill = record.best or (record.choices and record.choices[1])
+            if fill then return fill.id, fill.label end
+            return nil
+        end
+        return record.crate.id, record.crate.fullName or record.crate.name
+    elseif page == "receipts" and record.crate then
+        if ctrl then
+            return ns.RECEIPT_ITEM, ns.RECEIPT_LABEL
+        end
         return record.crate.id, record.crate.fullName or record.crate.name
     end
 end
@@ -394,7 +383,6 @@ local function ShowRowTip(row)
     local record = row.record
     if not record then return end
     local page = ns.db.page
-    local book = ns.PriceBook and ns.PriceBook()
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     if page == "writs" then
         GameTooltip:AddLine(record.order.title, 1, 1, 1)
@@ -408,28 +396,36 @@ local function ShowRowTip(row)
             GameTooltip:AddLine("In the quest log, short the item", 0.85, 0.25, 0.25)
         end
         GameTooltip:AddLine("Alt-click: mark turned in today, or undo", 0.7, 0.7, 0.7)
-        if book ~= "TSM" then
-            GameTooltip:AddLine("Shift-click Item: link the writ (AH search if open)", 0.7, 0.7, 0.7)
+        if ns.PriceBook and ns.PriceBook() == "TSM" then
+            GameTooltip:AddLine("Shift-click: Search TSM for writ + materials, or link writ in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Link materials in chat", 0.7, 0.7, 0.7)
+        else
+            GameTooltip:AddLine("Shift-click: Search AH for writ (if open) or link it in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Search AH for item (if open) or link it in chat", 0.7, 0.7, 0.7)
         end
-        GameTooltip:AddLine("Ctrl-click Item: link the materials item (AH search if open)", 0.7, 0.7, 0.7)
     elseif page == "receipts" then
         GameTooltip:AddLine((record.crate.fullName or record.crate.name) .. " + " .. ns.RECEIPT_LABEL, 1, 1, 1)
         AddReceiptTip(GameTooltip, record, false)
-        if book ~= "TSM" then
-            GameTooltip:AddLine("Shift-click Crate: link the crate (AH search if open)", 0.7, 0.7, 0.7)
+        if ns.PriceBook and ns.PriceBook() == "TSM" then
+            GameTooltip:AddLine("Shift-click: Search TSM for crate + receipt, or link crate in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Link receipt in chat", 0.7, 0.7, 0.7)
+        else
+            GameTooltip:AddLine("Shift-click: Search AH for crate (if open) or link it in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Search AH for item (if open) or link it in chat", 0.7, 0.7, 0.7)
         end
     else
         GameTooltip:AddLine(record.crate.fullName or record.crate.name, 1, 1, 1)
         AddCrateTip(GameTooltip, record, false)
-        if book ~= "TSM" then
-            GameTooltip:AddLine("Shift-click Crate or Lowest fill: link that item (AH search if open)", 0.7, 0.7, 0.7)
+        if ns.PriceBook and ns.PriceBook() == "TSM" then
+            GameTooltip:AddLine("Shift-click: Search TSM for crate + cheapest fill, or link crate in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Link cheapest fill in chat", 0.7, 0.7, 0.7)
+        else
+            GameTooltip:AddLine("Shift-click: Search AH for crate (if open) or link it in chat", 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Ctrl-click: Search AH for item (if open) or link it in chat", 0.7, 0.7, 0.7)
         end
     end
     if record.skipped then
         GameTooltip:AddLine("Ticked rows stay on the sheet and drop out of the cost.", 1, 0.55, 0.3)
-    end
-    if book == "TSM" then
-        GameTooltip:AddLine("Shift-click: search this list in TSM Shopping", 0.7, 0.7, 0.7)
     end
     GameTooltip:Show()
 end
@@ -536,8 +532,8 @@ local function CreateOptions()
     Heading("Reputation", -288)
     panel.legacyRep = MakeCheck(panel, "Legacy +10% reputation", 12, -306, function(on) ns.db.legacyRep = on end)
     Heading("Hand-in", -334)
-    panel.autoHandIn = MakeCheck(panel, "Hand in crates (hold Shift to stop)", 12, -352, function(on) ns.db.autoHandIn = on end)
-    panel.autoHandIn.label:SetWidth(248)
+    panel.autoHandIn = MakeCheck(panel, "Hand in sealed crates and notarized containers (hold Shift to stop)", 12, -352, function(on) ns.db.autoHandIn = on end)
+    panel.autoHandIn.label:SetWidth(300)
     panel.autoHandIn.label:SetJustifyH("LEFT")
     panel:SetScript("OnShow", function(self)
         self:SetFrameStrata("HIGH")
@@ -575,7 +571,7 @@ function ns.SyncOptions()
         panel.recent.label:SetTextColor(0.62, 0.60, 0.55)
         panel.market.label:SetTextColor(0.62, 0.60, 0.55)
         if ns.PriceBook() == "Auctionator" then
-            panel.note:SetText("Auctionator's last scan is the price book while TSM is off.")
+            panel.note:SetText("Auctionator's last scan is the price source while TSM is off.")
         else
             panel.note:SetText("These TSM settings wait until TSM is loaded.")
         end
@@ -618,8 +614,8 @@ local function EnsureRow(index)
         local record = row.record
         if not record then return end
         local page = ns.db.page
-        local key = page == "writs" and record.order.title or record.crate.id
-        ns.SetSkipped(page, key, self:GetChecked() and true or false)
+        local key = page == "writs" and (record.writID or ns.WritKey(record.order)) or record.crate.id
+        if key then ns.SetSkipped(page, key, self:GetChecked() and true or false) end
         ns.Refresh()
     end)
     row.check:SetScript("OnEnter", function(self)
@@ -643,8 +639,6 @@ local function EnsureRow(index)
         local record = self.record
         if not record then return end
         local page = ns.db.page
-        local cols = PAGES[page]
-        local colKey = ColumnKeyAt(self, cols)
 
         -- Alt stays writs-only for daily mark; do not mix with link modifiers.
         if page == "writs" and IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
@@ -653,22 +647,31 @@ local function EnsureRow(index)
             return
         end
 
-        -- Ctrl-click Item: materials link only (never DressUp / other modified-click handlers).
-        if page == "writs" and IsControlKeyDown() and not IsShiftKeyDown() and not IsAltKeyDown() then
-            if colKey == "name" then
-                local id, name = LinkTargetForColumn(page, record, colKey, true)
-                if id then ns.InsertItemLink(id, name) end
+        if IsControlKeyDown() and not IsShiftKeyDown() and not IsAltKeyDown() then
+            local id, name = RowLinkTarget(page, record, true)
+            if not id then return end
+            -- TSM: Ctrl always links the related item in chat only.
+            if ns.PriceBook and ns.PriceBook() == "TSM" then
+                ns.LinkItemInChat(id, name)
+            else
+                ns.InsertItemLink(id, name)
             end
             return
         end
 
         if IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
-            if ns.PriceBook() == "TSM" then
-                ns.RunShopping(ns.ShoppingNames(page, record))
-                return
+            if ns.PriceBook and ns.PriceBook() == "TSM" then
+                -- Chat focused → link writ/crate; else TSM Shopping for primary + related.
+                if ns.ChatEditFocused and ns.ChatEditFocused() then
+                    local id, name = RowLinkTarget(page, record, false)
+                    if id then ns.LinkItemInChat(id, name) end
+                else
+                    ns.RunShopping(ns.ShoppingNames(page, record))
+                end
+            else
+                local id, name = RowLinkTarget(page, record, false)
+                if id then ns.InsertItemLink(id, name) end
             end
-            local id, name = LinkTargetForColumn(page, record, colKey, false)
-            if id then ns.InsertItemLink(id, name) end
         end
     end)
     grid.rows[index] = row
@@ -716,7 +719,8 @@ end
 
 local function PaintWrit(row, cols, record, best)
     local order = record.order
-    local label = order.count > 1 and format("%s (x%d)", order.label, order.count) or order.label
+    local itemName = ns.ItemLabel(order.item, order.label) or order.label
+    local label = order.count > 1 and format("%s (x%d)", itemName, order.count) or itemName
     Cell(row, cols, "name"):SetText(MarkBest(label, record.each and record.each == best))
     Cell(row, cols, "trade"):SetText(order.trade)
     Cell(row, cols, "rank"):SetText(order.rank)
@@ -854,9 +858,9 @@ function ns.Refresh()
         frame.balance:SetText("")
         frame.ready:Hide()
         if book == "TSM" then
-            frame.status:SetText("Book: TSM " .. (ns.db.priceSource or ""))
+            frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
         elseif book == "Auctionator" then
-            frame.status:SetText("Book: Auctionator scan")
+            frame.status:SetText("Price source: Auctionator scan")
         elseif book == "Native" then
             frame.status:SetText(ns.NativeScanIdleStatus and ns.NativeScanIdleStatus() or "No AH scan yet")
         end
@@ -996,9 +1000,9 @@ function ns.Refresh()
     end
 
     if book == "TSM" then
-        frame.status:SetText("Book: TSM " .. (ns.db.priceSource or ""))
+        frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
     elseif book == "Auctionator" then
-        frame.status:SetText("Book: Auctionator scan")
+        frame.status:SetText("Price source: Auctionator scan")
     elseif book == "Native" then
         frame.status:SetText(ns.NativeScanIdleStatus and ns.NativeScanIdleStatus() or "No AH scan yet")
     end
