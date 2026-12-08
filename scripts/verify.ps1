@@ -11,7 +11,7 @@ $tocPath = Join-Path $addon "CrateClerk.toc"
 $required = @(
     "CrateClerk.toc", "Catalog.lua", "Core.lua", "Quests.lua", "Search.lua",
     "NativeScan.lua", "Window.lua", "Handin.lua", "Planner.lua", "Boot.lua",
-    "Readme.txt", "media\Border.tga", "media\WarningSign.tga"
+    "Readme.txt", "media\Border.tga", "media\WarningSign.tga", "media\Logo.tga"
 )
 
 foreach ($name in $required) {

@@ -229,7 +229,7 @@ local function ButtonTip(self)
             1, 0.82, 0, true)
     end
     if self.page == "receipts" then
-        GameTooltip:AddLine("Stamps the best value crate in the inventory.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine("Stamps the held empty crate with the best Receipts-tab Each.", 0.7, 0.7, 0.7, true)
     end
     GameTooltip:Show()
 end

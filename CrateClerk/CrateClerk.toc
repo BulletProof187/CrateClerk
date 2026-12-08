@@ -1,7 +1,8 @@
 ## Interface: 16001
 ## Title: CrateClerk
 ## Notes: Supply desk that ranks crate fills, writ deliveries, and receipt stamps. /clerk
-## Version: 1.1.0
+## Version: 1.1.1
+## IconTexture: Interface\AddOns\CrateClerk\media\Logo
 ## X-Curse-Project-ID: 1856969
 ## SavedVariables: CrateClerkDB
 ## OptionalDeps: TradeSkillMaster, Auctionator

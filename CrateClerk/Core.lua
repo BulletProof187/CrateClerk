@@ -545,57 +545,36 @@ function ns.WalkBags()
     return held
 end
 
--- Same copper-per-Favor math as Crates tab ScoreCrate.each (lowest is best).
--- Does not apply the Crates-tab Skip wipe — Stamp uses Receipts skips only.
-local function HeldCrateEach(crate)
-    local favor, coin = Payout(crate)
-    local empty = ns.PriceOf(crate.id)
-    if not empty or not favor or favor <= 0 then return nil, empty end
-    local fillCost
-    for _, bundle in ipairs(crate.bundles) do
-        local unit = ns.PriceOf(bundle.id)
-        if unit then
-            local cost = unit * bundle.count
-            if not fillCost or cost < fillCost then fillCost = cost end
-        end
-    end
-    if not fillCost then return nil, empty end
-    return (empty + fillCost - (coin or 0)) / favor, empty
+-- Same comparator as OrderRows for key "each" with ascending (best / lowest Each).
+-- Nil Each sorts after priced; equal Each → nameKey. Used by Stamp, not Crates fill math.
+local function ReceiptEachBefore(a, b)
+    local left, right = a.each, b.each
+    if left == nil and right == nil then return a.nameKey < b.nameKey end
+    if left == nil then return false end
+    if right == nil then return true end
+    if left == right then return a.nameKey < b.nameKey end
+    return left < right
 end
 
--- Stamp receipt target: held empty crate with the lowest Crates-tab "Each".
--- Prefers priced each; ties → lower empty price, then first bag/slot found.
--- If no held crate has Each, falls back to lowest empty AH price (never treats missing price as 0).
+-- Stamp receipt target: held empty crate with the best Receipts-tab Each (ScoreReceipt).
+-- Bags / reagent only (PlayerBagList); Receipts skips excluded. Same Each formula and
+-- ascending OrderRows tie-breaks (nameKey). First bag/slot kept when the row ties itself.
 function ns.CheapestHeldCrate()
-    local best, bag, slot, bestEach, bestEmpty
-    local fall, fallBag, fallSlot, fallEmpty
+    local favorEach, favorFrom = ns.CheapestFavor()
+    local bestRow, bestCrate, bag, slot
     for _, container in ipairs(ns.PlayerBagList()) do
         for slotIndex = 1, SlotCount(container) do
             local itemID = SlotItem(container, slotIndex)
             local crate = itemID and ns.crateByID[itemID]
             if crate and not ns.IsSkipped("receipts", crate.id) then
-                local each, empty = HeldCrateEach(crate)
-                if each then
-                    if not bestEach
-                        or each < bestEach
-                        or (each == bestEach and empty and bestEmpty and empty < bestEmpty) then
-                        best, bag, slot, bestEach, bestEmpty = crate, container, slotIndex, each, empty
-                    end
-                elseif not best then
-                    -- Unpriced / incomplete Each: only used if nothing with Each is held.
-                    if empty then
-                        if not fallEmpty or empty < fallEmpty then
-                            fall, fallBag, fallSlot, fallEmpty = crate, container, slotIndex, empty
-                        end
-                    elseif not fall then
-                        fall, fallBag, fallSlot = crate, container, slotIndex
-                    end
+                local row = ns.ScoreReceipt(crate, favorEach, favorFrom)
+                if not bestRow or ReceiptEachBefore(row, bestRow) then
+                    bestRow, bestCrate, bag, slot = row, crate, container, slotIndex
                 end
             end
         end
     end
-    if best then return best, bag, slot, bestEach end
-    return fall, fallBag, fallSlot, fallEmpty
+    if bestCrate then return bestCrate, bag, slot, bestRow and bestRow.each end
 end
 
 function ns.BestHeldFill()
