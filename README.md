@@ -37,3 +37,14 @@ Notes are split: `CHANGELOG.md` (and the GitHub Release) always list every bug f
 5. GitHub Actions (`.github/workflows/release.yml`) zips `CrateClerk/`, uploads to CurseForge project `1856969` with the CF changelog file, and creates a GitHub Release whose body is the matching `CHANGELOG.md` section.
 
 Requires the repo secret `CF_API_KEY`. Leave CurseForge **Automatic Packaging** on **No automatic packaging**.
+
+## Credits
+
+Optional integrations (listed in `## OptionalDeps`; CrateClerk runs without them):
+
+- **TradeSkillMaster** by Sapu94 / TradeSkillMaster LLC — [CurseForge](https://www.curseforge.com/wow/addons/tradeskill-master), [tradeskillmaster.com](https://tradeskillmaster.com/). Used for custom-price lookups through TSM’s public API, and for filling the TSM Shopping search box (Plan **Search all in TSM**, and row Shift-click when TSM is the price source). Does not import or create TSM groups. The TSM name is a trademark of TradeSkillMaster LLC.
+- **Auctionator** by plusmouse — [CurseForge](https://www.curseforge.com/wow/addons/auctionator), [plusmouse.com/auctionator](https://plusmouse.com/auctionator/). Used for auction prices from Auctionator’s latest scan through its public API when TSM is not loaded.
+
+CrateClerk is not affiliated with or endorsed by TradeSkillMaster LLC, Sapu94, or plusmouse.
+
+Built with AI assistance.
