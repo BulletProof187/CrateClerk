@@ -30,3 +30,4 @@ Disable other crate hand-in addons (for example RubiCrates) while testing, so tw
 9. Options — the scale slider resizes the main window. The slider itself stays still.
 10. Plan and buy — Build list for Favor/rep. With TSM: Search in TSM. Without TSM: Buy opens the confirm window (AH must be open). Buy ready writs / +dupes. After a live AH check, a yellow warning icon left of Ignore bags / bank / Restock when the scan rebuilt more than once, still short, or Listed ≥25% over Estimate; tooltip keeps the “availablility” spelling and tips “Enter smaller favor/rep goals for more predictable shopping”; icon hides when the plan clears/rebuilds cleanly.
 11. Native mode (no TSM/Auctionator) — center warning until first AH scan; footer AH scan left of Clear skips; recommendation bottom-right; both scan buttons grey when AH is closed.
+12. Main window footer — bottom-right muted version label shows `v1.1.1` (from TOC `## Version`) without overlapping the footer buttons.

@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## Unreleased
+
+### Internal / tooling
+- Internal: version label in the window footer (muted bottom-right on the main window). Forever: `GetAddOnMetadata` global is missing — use `C_AddOns.GetAddOnMetadata` (pcall) with `ns.ADDON_VERSION` fallback kept in sync with TOC by `scripts/verify.ps1`. Not for CurseForge patch notes.
+
 ## 1.1.1
 
 Released 2026-12-09.
