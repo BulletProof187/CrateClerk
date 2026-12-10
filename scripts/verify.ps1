@@ -58,7 +58,7 @@ if ($lua -notmatch 'CrateClerkDB') { Fail "Lua must reference CrateClerkDB" } el
 if ($lua -notmatch 'SLASH_CRATECLERK1\s*=\s*"/clerk"') { Fail "Missing /clerk" } else { Ok "/clerk registered" }
 if ($lua -notmatch 'SLASH_CRATECLERK2\s*=\s*"/crateclerk"') { Fail "Missing /crateclerk" } else { Ok "/crateclerk registered" }
 
-foreach ($cmd in @("best", "source", "reward", "scan", "debug", "tsmdebug", "tsmbox")) {
+foreach ($cmd in @("best", "source", "reward", "scan", "debug", "tsmdebug", "tsmbox", "diplomat")) {
     if ($lua -notmatch [regex]::Escape($cmd)) { Fail "Command path missing: $cmd" } else { Ok "Command path: $cmd" }
 }
 

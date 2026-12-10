@@ -119,7 +119,45 @@ local function Help()
     ns.Say("/clerk debug - print writ turn-in matching")
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
+    ns.Say("/clerk diplomat - probe Legacy Diplomat talent (rank/5)")
         ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
+end
+
+-- Forever-confirmed (Makar 2026-12-10): Diplomat = Legacy tree 1189 (Resourcefulness),
+-- node 110314, max 5. Rank = C_Traits.GetNodeInfo(...).activeRank (0 = unlearned).
+local DIPLOMAT_TREE = 1189
+local DIPLOMAT_NODE = 110314
+local DIPLOMAT_SPELL = 1225485
+local DIPLOMAT_MAX = 5
+
+local function ProbeDiplomat()
+    local T = C_Traits
+    if T and T.GetConfigIDByTreeID and T.GetNodeInfo then
+        local okCfg, configID = pcall(T.GetConfigIDByTreeID, DIPLOMAT_TREE)
+        if okCfg and configID then
+            local okInfo, info = pcall(T.GetNodeInfo, configID, DIPLOMAT_NODE)
+            if okInfo and type(info) == "table" then
+                local rank = tonumber(info.activeRank) or 0
+                local maxR = tonumber(info.maxRanks) or DIPLOMAT_MAX
+                ns.Say(string.format(
+                    "Diplomat: %s — %d/%d (tree %d node %d config %s)",
+                    rank > 0 and "yes" or "no",
+                    rank,
+                    maxR,
+                    DIPLOMAT_TREE,
+                    DIPLOMAT_NODE,
+                    tostring(configID)
+                ))
+                return
+            end
+        end
+    end
+    local has = type(IsPlayerSpell) == "function" and IsPlayerSpell(DIPLOMAT_SPELL)
+    ns.Say(string.format(
+        "Diplomat: %s — rank unknown (IsPlayerSpell %d; C_Traits unavailable)",
+        has and "yes" or "no",
+        DIPLOMAT_SPELL
+    ))
 end
 
 local function PrintBest(limit)
@@ -219,6 +257,8 @@ SlashCmdList.CRATECLERK = function(message)
             ns.db.tsmBox = rest
             ns.Say("TSM search box forced to " .. rest)
         end
+    elseif command == "diplomat" then
+        ProbeDiplomat()
     else
         Help()
     end
