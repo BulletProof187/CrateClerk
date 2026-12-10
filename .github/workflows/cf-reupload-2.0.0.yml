@@ -1,0 +1,65 @@
+name: CurseForge reupload 2.0.0
+
+on:
+  workflow_dispatch:
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v2.0.0
+
+      - name: Zip and upload
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          mkdir -p dist
+          zip -r dist/CrateClerk-2.0.0.zip CrateClerk
+          python3 <<'PY'
+          import json, os, subprocess, sys
+          try:
+              import requests
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "requests"])
+              import requests
+
+          token = os.environ["CF_API_KEY"]
+          versions = requests.get(
+              "https://wow.curseforge.com/api/game/versions",
+              headers={"X-Api-Token": token},
+              timeout=60,
+          ).json()
+          ids = sorted({int(v["id"]) for v in versions if "1.60.1" in (v.get("name") or "").lower()})
+          print("gameVersions", ids)
+          changelog = open("docs/curseforge/CHANGELOG-2.0.0.txt", encoding="utf-8").read()
+          meta = json.dumps({
+              "changelog": changelog,
+              "changelogType": "text",
+              "displayName": "CrateClerk 2.0.0",
+              "gameVersions": ids,
+              "releaseType": "release",
+          })
+          with open("dist/CrateClerk-2.0.0.zip", "rb") as zf:
+              resp = requests.post(
+                  "https://wow.curseforge.com/api/projects/1856969/upload-file",
+                  headers={"X-Api-Token": token},
+                  files={
+                      # filename=None => form field; Content-Type application/json (as 1.1.x curl type=)
+                      "metadata": (None, meta, "application/json"),
+                      "file": ("CrateClerk-2.0.0.zip", zf, "application/zip"),
+                  },
+                  timeout=180,
+              )
+          print("HTTP", resp.status_code)
+          print(resp.text)
+          print("response headers", dict(resp.headers))
+          resp.raise_for_status()
+          fid = resp.json()["id"]
+          url = f"https://www.curseforge.com/wow/addons/crateclerk/files/{fid}"
+          print("URL", url)
+          # Quick existence check
+          check = requests.get(url, timeout=60)
+          print("public page HTTP", check.status_code)
+          PY
