@@ -155,13 +155,12 @@ jobs:
           with open("/tmp/metadata.json", encoding="utf-8") as f:
               metadata = f.read()
           with open(zip_path, "rb") as zf:
+              # metadata must be a normal form field (filename=None), not a file part.
               resp = requests.post(
                   "https://wow.curseforge.com/api/projects/1856969/upload-file",
                   headers={"X-Api-Token": token},
-                  files={
-                      "metadata": ("metadata.json", metadata, "application/json"),
-                      "file": (zip_name, zf, "application/zip"),
-                  },
+                  data={"metadata": metadata},
+                  files={"file": (zip_name, zf, "application/zip")},
                   timeout=120,
               )
           print("CurseForge HTTP", resp.status_code)
