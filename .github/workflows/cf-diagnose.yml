@@ -7,7 +7,7 @@ jobs:
   diagnose:
     runs-on: ubuntu-latest
     steps:
-      - name: List recent CurseForge files
+      - name: Inspect Forever game versions
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: |
@@ -21,24 +21,14 @@ jobs:
               import requests
 
           token = os.environ["CF_API_KEY"]
-          # Try common file-list endpoints
-          urls = [
-              "https://wow.curseforge.com/api/projects/1856969/files",
-              "https://minecraft.curseforge.com/api/projects/1856969/files",
-          ]
           headers = {"X-Api-Token": token, "Accept": "application/json"}
-          for url in urls:
-              print("GET", url)
-              r = requests.get(url, headers=headers, timeout=60)
-              print("HTTP", r.status_code)
-              print(r.text[:4000])
-              print("---")
-
-          for fid in (10201944, 10201915, 10143830):
-              u = f"https://wow.curseforge.com/api/projects/1856969/files/{fid}"
-              print("GET", u)
-              r = requests.get(u, headers=headers, timeout=60)
-              print("HTTP", r.status_code)
-              print(r.text[:2000])
-              print("---")
+          r = requests.get("https://wow.curseforge.com/api/game/versions", headers=headers, timeout=60)
+          print("versions HTTP", r.status_code)
+          r.raise_for_status()
+          versions = r.json()
+          print("total versions", len(versions))
+          for v in versions:
+              name = (v.get("name") or "")
+              if "1.60" in name.lower() or "forever" in name.lower() or "camelot" in name.lower():
+                  print(json.dumps(v, ensure_ascii=False))
           PY
