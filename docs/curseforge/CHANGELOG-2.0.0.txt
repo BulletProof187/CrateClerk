@@ -1,0 +1,13 @@
+2.0.0
+
+- Craftsman's Writs are one-time now with rewards significantly improved - CrateClerk updated the values and tracks which writs you have completed.
+- Plan and Buy skips finished writs and counts each unfinished writ once. Favor and Reputation look a little past your goal, then keep what you need; Everything profitable can build around a Budget.
+- Plan and Buy shows Real net next to Estimate, and a Rep total when the list includes reputation.
+- Item tooltips and bag tints call out materials still needed for unfinished writs you own (optional: show for any unfinished writ). Ctrl-click a writ in your bags or bank to look up its required item; Shift-click fills TSM Shopping when that window is open.
+- Optional sparkly swirl on high-value unfinished writs in your bags or bank (top percent by net profit, or a gold/silver threshold).
+- Diplomat legacy talent rank in Options adds a small reputation bonus and can sync when you close the Legacy panel.
+- Warning icon when You're Hired! and Special Deliveries are still unfinished; hovering it explains each quest, its objective and rewards.
+- New splash after significant updates; /clerk news opens these notes any time.
+- Text clarifications and updated tooltips.
+- Improved performance.
+- Various bug fixes.

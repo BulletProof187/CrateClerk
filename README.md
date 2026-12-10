@@ -13,12 +13,12 @@ Open with `/clerk` or `/crateclerk`.
 ## Features
 
 - Tabs: Crates, Writs, Receipts, Plan and buy  
-- Live filter on Crates / Writs / Receipts  
+- Live filter on Crates / Writs / Receipts; Writs **Show completed writs** (Craftsman's Writs are one-time)  
 - Skip ticks and Clear skips  
 - Shift/Ctrl-click rows → AH/chat under Auctionator/native; under TSM, Shift fills Shopping (primary + related) or links primary in chat, Ctrl links related in chat; Plan Shift only; **Search all in TSM** for the full buy list  
-
 - Fill crate and Stamp receipt; optional crate hand-in  
-- Plan and buy toward Favor or reputation goals  
+- Plan and buy toward Favor or reputation goals (skips finished writs; one hand-in per unfinished title)  
+- Item tips/tints for materials still needed by unfinished writs; `/clerk news` for significant-update notes  
 
 License: **MIT**. Optional: TradeSkillMaster, Auctionator.
 

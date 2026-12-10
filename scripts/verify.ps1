@@ -10,8 +10,9 @@ function Ok([string]$msg) { Write-Host "OK:   $msg" -ForegroundColor Green }
 $tocPath = Join-Path $addon "CrateClerk.toc"
 $required = @(
     "CrateClerk.toc", "Catalog.lua", "Core.lua", "Quests.lua", "Search.lua",
-    "NativeScan.lua", "Window.lua", "Handin.lua", "Planner.lua", "Boot.lua",
-    "Readme.txt", "media\Border.tga", "media\WarningSign.tga", "media\Logo.tga"
+    "NativeScan.lua", "Tips.lua", "Splash.lua", "Window.lua", "Handin.lua",
+    "Planner.lua", "Boot.lua", "Readme.txt", "media\Border.tga",
+    "media\HiredWarn.tga", "media\Logo.tga"
 )
 
 foreach ($name in $required) {
@@ -58,7 +59,7 @@ if ($lua -notmatch 'CrateClerkDB') { Fail "Lua must reference CrateClerkDB" } el
 if ($lua -notmatch 'SLASH_CRATECLERK1\s*=\s*"/clerk"') { Fail "Missing /clerk" } else { Ok "/clerk registered" }
 if ($lua -notmatch 'SLASH_CRATECLERK2\s*=\s*"/crateclerk"') { Fail "Missing /crateclerk" } else { Ok "/crateclerk registered" }
 
-foreach ($cmd in @("best", "source", "reward", "scan", "debug", "tsmdebug", "tsmbox")) {
+foreach ($cmd in @("best", "source", "reward", "scan", "news", "debug", "tsmdebug", "tsmbox", "diplomat")) {
     if ($lua -notmatch [regex]::Escape($cmd)) { Fail "Command path missing: $cmd" } else { Ok "Command path: $cmd" }
 }
 

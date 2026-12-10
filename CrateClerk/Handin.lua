@@ -1,5 +1,6 @@
--- Secure Fill crate / Stamp receipt button, and automatic crate hand-in.
+-- Secure Fill crate / Stamp receipt button, and automatic crate / receipt hand-in.
 -- Auto: sealed Waylaid crate quests + Crate Return (Notarized Shipping Container) only.
+-- Both paths chain via ScheduleContinue after each reward (receipts need the delay).
 -- Never auto hand-in Craftsman's Writs or Shipping Label (98247/98248).
 local ADDON, ns = ...
 
@@ -122,66 +123,125 @@ local function HandInEnabled()
     return ns.db and ns.db.autoHandIn and not IsShiftKeyDown()
 end
 
-local function OnQuestEvent(event)
+-- After a reward, sealed crates often re-fire GOSSIP_SHOW with the next complete
+-- quest. Crate Return (notarized / receipt stamp) can lag: bag counts and the
+-- available-quest list update a beat later, so one hand-in would stop the chain.
+-- Reuse the same gossip/greeting picker after a short delay for both paths.
+local CONTINUE_AFTER = 0.4
+local continuePending, rewardLockedUntil = false, 0
+local OnQuestEvent
+
+local function FrameShown(frame)
+    return frame and frame.IsShown and frame:IsShown()
+end
+
+local function ProcessGossip()
+    if not C_GossipInfo then return false end
+    local bestActive, bestActiveScore
+    for _, quest in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
+        LearnCrateQuestID(quest.questID, quest.title)
+        if quest.questID and ShouldSelectActive(quest.questID, quest.title, quest.isComplete) then
+            local score = QuestPickScore(quest.questID, quest.title)
+            if score > 0 and (not bestActiveScore or score > bestActiveScore) then
+                bestActive, bestActiveScore = quest.questID, score
+            end
+        end
+    end
+    if bestActive then
+        C_GossipInfo.SelectActiveQuest(bestActive)
+        return true
+    end
+    local bestAvail, bestAvailScore
+    for _, quest in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+        LearnCrateQuestID(quest.questID, quest.title)
+        if quest.questID and ShouldHandIn(quest.questID, quest.title) then
+            local score = QuestPickScore(quest.questID, quest.title)
+            if score > 0 and (not bestAvailScore or score > bestAvailScore) then
+                bestAvail, bestAvailScore = quest.questID, score
+            end
+        end
+    end
+    if bestAvail then
+        C_GossipInfo.SelectAvailableQuest(bestAvail)
+        return true
+    end
+    return false
+end
+
+local function ProcessGreeting()
+    local bestActiveIdx, bestActiveScore
+    for i = 1, (GetNumActiveQuests and GetNumActiveQuests()) or 0 do
+        local title, complete = GetActiveTitle(i)
+        if ShouldSelectActive(nil, title, complete) then
+            local score = QuestPickScore(nil, title)
+            if score > 0 and (not bestActiveScore or score > bestActiveScore) then
+                bestActiveIdx, bestActiveScore = i, score
+            end
+        end
+    end
+    if bestActiveIdx then
+        SelectActiveQuest(bestActiveIdx)
+        return true
+    end
+    local bestAvailIdx, bestAvailScore
+    for i = 1, (GetNumAvailableQuests and GetNumAvailableQuests()) or 0 do
+        local title = GetAvailableTitle(i)
+        if ShouldHandIn(nil, title) then
+            local score = QuestPickScore(nil, title)
+            if score > 0 and (not bestAvailScore or score > bestAvailScore) then
+                bestAvailIdx, bestAvailScore = i, score
+            end
+        end
+    end
+    if bestAvailIdx then
+        SelectAvailableQuest(bestAvailIdx)
+        return true
+    end
+    return false
+end
+
+local function ContinueHandIn()
     if not HandInEnabled() then return end
-    if event == "GOSSIP_SHOW" and C_GossipInfo then
-        local bestActive, bestActiveScore
-        for _, quest in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
-            LearnCrateQuestID(quest.questID, quest.title)
-            if quest.questID and ShouldSelectActive(quest.questID, quest.title, quest.isComplete) then
-                local score = QuestPickScore(quest.questID, quest.title)
-                if score > 0 and (not bestActiveScore or score > bestActiveScore) then
-                    bestActive, bestActiveScore = quest.questID, score
-                end
-            end
-        end
-        if bestActive then
-            C_GossipInfo.SelectActiveQuest(bestActive)
+    if FrameShown(QuestFrame) then
+        if FrameShown(QuestFrameRewardPanel) then
+            OnQuestEvent("QUEST_COMPLETE")
             return
         end
-        local bestAvail, bestAvailScore
-        for _, quest in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
-            LearnCrateQuestID(quest.questID, quest.title)
-            if quest.questID and ShouldHandIn(quest.questID, quest.title) then
-                local score = QuestPickScore(quest.questID, quest.title)
-                if score > 0 and (not bestAvailScore or score > bestAvailScore) then
-                    bestAvail, bestAvailScore = quest.questID, score
-                end
-            end
-        end
-        if bestAvail then
-            C_GossipInfo.SelectAvailableQuest(bestAvail)
+        if FrameShown(QuestFrameProgressPanel) then
+            OnQuestEvent("QUEST_PROGRESS")
             return
         end
+        if FrameShown(QuestFrameDetailPanel) then
+            OnQuestEvent("QUEST_DETAIL")
+            return
+        end
+        if FrameShown(QuestFrameGreetingPanel) then
+            ProcessGreeting()
+            return
+        end
+    end
+    if FrameShown(GossipFrame) then
+        ProcessGossip()
+    end
+end
+
+local function ScheduleContinue()
+    if continuePending or not HandInEnabled() then return end
+    continuePending = true
+    local after = (C_Timer and C_Timer.After) and C_Timer.After or function(_, fn) fn() end
+    after(CONTINUE_AFTER, function()
+        continuePending = false
+        local ok, err = pcall(ContinueHandIn)
+        if not ok then ns.Say("|cffff4040Hand-in error:|r " .. tostring(err)) end
+    end)
+end
+
+OnQuestEvent = function(event)
+    if not HandInEnabled() then return end
+    if event == "GOSSIP_SHOW" then
+        ProcessGossip()
     elseif event == "QUEST_GREETING" then
-        local bestActiveIdx, bestActiveScore
-        for i = 1, (GetNumActiveQuests and GetNumActiveQuests()) or 0 do
-            local title, complete = GetActiveTitle(i)
-            if ShouldSelectActive(nil, title, complete) then
-                local score = QuestPickScore(nil, title)
-                if score > 0 and (not bestActiveScore or score > bestActiveScore) then
-                    bestActiveIdx, bestActiveScore = i, score
-                end
-            end
-        end
-        if bestActiveIdx then
-            SelectActiveQuest(bestActiveIdx)
-            return
-        end
-        local bestAvailIdx, bestAvailScore
-        for i = 1, (GetNumAvailableQuests and GetNumAvailableQuests()) or 0 do
-            local title = GetAvailableTitle(i)
-            if ShouldHandIn(nil, title) then
-                local score = QuestPickScore(nil, title)
-                if score > 0 and (not bestAvailScore or score > bestAvailScore) then
-                    bestAvailIdx, bestAvailScore = i, score
-                end
-            end
-        end
-        if bestAvailIdx then
-            SelectAvailableQuest(bestAvailIdx)
-            return
-        end
+        ProcessGreeting()
     elseif event == "QUEST_DETAIL" then
         local title, questID = GetTitleText(), CurrentQuestID()
         LearnCrateQuestID(questID, title)
@@ -195,13 +255,25 @@ local function OnQuestEvent(event)
         LearnCrateQuestID(questID, title)
         if ShouldHandIn(questID, title) then
             local choices = GetNumQuestChoices() or 0
-            if choices <= 1 then GetQuestReward(choices == 1 and 1 or nil) end
+            if choices <= 1 then
+                local now = GetTime()
+                if now < rewardLockedUntil then return end
+                rewardLockedUntil = now + 1.5
+                GetQuestReward(choices == 1 and 1 or nil)
+                -- Next sealed crate / next notarized Crate Return while still at the NPC.
+                ScheduleContinue()
+            end
         end
+    elseif event == "QUEST_FINISHED" or event == "QUEST_TURNED_IN" then
+        ScheduleContinue()
     end
 end
 
 local questWatch = CreateFrame("Frame")
-for _, event in ipairs({ "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE" }) do
+for _, event in ipairs({
+    "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS",
+    "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN",
+}) do
     pcall(questWatch.RegisterEvent, questWatch, event)
 end
 questWatch:SetScript("OnEvent", function(_, event)
@@ -218,7 +290,7 @@ local function ButtonTip(self)
         local fill = self.fill
         GameTooltip:AddLine(format("Fills %s with %dx %s.", fill.crate.fullName or fill.crate.name,
             fill.bundle.count, fill.bundle.label), 1, 0.82, 0, true)
-        GameTooltip:AddDoubleLine("Each Favor", ns.Coins(fill.each), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Per favor", ns.Coins(fill.each), 0.8, 0.8, 0.8, 1, 1, 1)
         GameTooltip:AddDoubleLine("Auction house price", ns.Coins(fill.market), 0.8, 0.8, 0.8, 1, 1, 1)
         if fill.warn then
             GameTooltip:AddLine(format("That is %.1fx the cheapest Favor. The first click only warns you. Click again within %d seconds to fill it.",
@@ -229,7 +301,7 @@ local function ButtonTip(self)
             1, 0.82, 0, true)
     end
     if self.page == "receipts" then
-        GameTooltip:AddLine("Stamps the held empty crate with the best Receipts-tab Each.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine("Stamps the held empty crate with the best Receipts-tab Cost per rep.", 0.7, 0.7, 0.7, true)
     end
     GameTooltip:Show()
 end
