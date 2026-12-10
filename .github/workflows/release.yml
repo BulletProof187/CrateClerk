@@ -133,15 +133,24 @@ jobs:
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: |
-          curl -sS -f -X POST \
+          # Use @file for metadata so changelog quotes/apostrophes do not break shell -F quoting.
+          set +e
+          HTTP=$(curl -sS -w "%{http_code}" -X POST \
             -H "X-Api-Token: ${CF_API_KEY}" \
-            -F "metadata=$(cat /tmp/metadata.json);type=application/json" \
+            -F "metadata=</tmp/metadata.json;type=application/json" \
             -F "file=@dist/${{ steps.ver.outputs.zip }};type=application/zip" \
             "https://wow.curseforge.com/api/projects/1856969/upload-file" \
-            -o /tmp/cf-upload.json
+            -o /tmp/cf-upload.json)
+          STATUS=$?
+          set -e
+          echo "CurseForge HTTP $HTTP"
           echo "CurseForge response:"
-          cat /tmp/cf-upload.json
+          cat /tmp/cf-upload.json || true
           echo
+          if [ "$STATUS" -ne 0 ] || [ "$HTTP" != "200" ]; then
+            echo "CurseForge upload failed (curl=$STATUS http=$HTTP)" >&2
+            exit 1
+          fi
 
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
