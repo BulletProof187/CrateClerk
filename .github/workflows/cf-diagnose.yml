@@ -7,7 +7,7 @@ jobs:
   diagnose:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect Forever game versions
+      - name: Inspect Forever versions + file status
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: |
@@ -27,8 +27,44 @@ jobs:
           r.raise_for_status()
           versions = r.json()
           print("total versions", len(versions))
+          forever = []
           for v in versions:
               name = (v.get("name") or "")
               if "1.60" in name.lower() or "forever" in name.lower() or "camelot" in name.lower():
+                  forever.append(v)
                   print(json.dumps(v, ensure_ascii=False))
+          print("forever matches", len(forever))
+
+          # Probe known upload ids: update-file succeeds only if the file exists for this project.
+          # Do not mutate the live 1.1.1 file — public/CDN checks only for that id.
+          file_ids = [10201992, 10201944, 10201915, 10143830]
+          for fid in file_ids:
+              if fid != 10143830:
+                  meta = json.dumps({"fileID": fid, "displayName": "CrateClerk 2.0.0"})
+                  resp = requests.post(
+                      "https://wow.curseforge.com/api/projects/1856969/update-file",
+                      headers={"X-Api-Token": token},
+                      files={"metadata": (None, meta, "application/json")},
+                      timeout=60,
+                  )
+                  print(f"update-file {fid} HTTP {resp.status_code}: {resp.text[:300]}")
+              page = requests.get(
+                  f"https://www.curseforge.com/wow/addons/crateclerk/files/{fid}",
+                  timeout=60,
+                  allow_redirects=True,
+              )
+              print(f"public page {fid} HTTP {page.status_code} len={len(page.text)} not_found={('Not found' in page.text)}")
+              a = fid // 1000
+              b = fid % 1000
+              name = "CrateClerk-1.1.1.zip" if fid == 10143830 else "CrateClerk-2.0.0.zip"
+              cdn = f"https://mediafilez.forgecdn.net/files/{a}/{b}/{name}"
+              cdn_r = requests.head(cdn, timeout=60, allow_redirects=True)
+              print(f"cdn {fid} HTTP {cdn_r.status_code} {cdn}")
+          listing = requests.get(
+              "https://www.curseforge.com/wow/addons/crateclerk/files/all",
+              timeout=60,
+          )
+          print("files/all HTTP", listing.status_code)
+          for needle in ("2.0.0", "1.1.1", "10201992", "CrateClerk 2.0.0"):
+              print(f"listing contains {needle!r}:", needle in listing.text)
           PY
