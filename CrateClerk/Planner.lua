@@ -218,10 +218,24 @@ local function ShowInvFull()
     end
 end
 
+local planBagQueued
+
 local function RefreshPlanCounts()
     if plan then ns.FinishPlan(plan) end
     if sheet and sheet.Refresh then sheet:Refresh() end
     if RefreshBankButton then RefreshBankButton() end
+end
+
+-- Coalesce BAG_UPDATE + BAG_UPDATE_DELAYED into one plan count pass.
+local function SchedulePlanBagRefresh()
+    if planBagQueued then return end
+    if withdraw.on or not (plan and sheet and sheet:IsShown()) then return end
+    planBagQueued = true
+    SafeAfter(0.3, function()
+        planBagQueued = false
+        if withdraw.on or not (plan and sheet and sheet:IsShown()) then return end
+        RefreshPlanCounts()
+    end)
 end
 
 local function WithdrawSummary(reason)
@@ -506,7 +520,13 @@ local function Guard(fn)
 end
 
 local function Blank(kind, goal)
-    return { kind = kind, goal = goal, lines = {}, byID = {}, steps = {}, warnings = {} }
+    return { kind = kind, goal = goal, lines = {}, byID = {}, steps = {}, warnings = {}, outcomes = {} }
+end
+
+local function AddOutcome(list, outcome)
+    list.outcomes = list.outcomes or {}
+    list.outcomes[#list.outcomes + 1] = outcome
+    return outcome
 end
 
 local function AddLine(list, itemID, count, name, why, unit)
@@ -521,10 +541,12 @@ local function AddLine(list, itemID, count, name, why, unit)
         line.name = ns.ItemLabel(itemID, name) or name
     end
     line.need = line.need + count
+    if unit and not line.unit then line.unit = unit end
     if not line.seen[why] then
         line.seen[why] = true
         line.purposes[#line.purposes + 1] = why
     end
+    return line
 end
 
 local function Owned(itemID)
@@ -540,6 +562,25 @@ local function Room(list, itemID)
     if listed == nil then return math.huge end
     local used = list.byID[itemID] and list.byID[itemID].need or 0
     return max(0, listed + Owned(itemID) - used)
+end
+
+-- Forward: live ladder helpers assigned after AH survey locals exist.
+local HasLadder, LiveCost
+-- Permanent Plan rule: scan cost-efficiency to goal×1.20, then pick by Real net to goal.
+local PLAN_SCAN_BUFFER = 1.20
+
+-- Unit copper for Real net ranking: live AH ladder → RealNetPriceOf (TSM Recent → Auctionator → native).
+local function PlanUnit(itemID)
+    if HasLadder and HasLadder(itemID) and LiveCost then
+        local got, total = LiveCost(itemID, 1)
+        if got >= 1 and total and total > 0 then return total end
+        local entries = ladders[itemID]
+        if entries and entries[1] and entries[1].unit and entries[1].unit > 0 then
+            return entries[1].unit
+        end
+    end
+    if ns.RealNetPriceOf then return ns.RealNetPriceOf(itemID) end
+    return ns.ScannedPriceOf and ns.ScannedPriceOf(itemID) or nil
 end
 
 local function FavorChoices()
@@ -571,6 +612,45 @@ local function Fits(list, choice)
     return min(Room(list, choice.crate.id), floor(Room(list, choice.bundle.id) / choice.bundle.count))
 end
 
+-- Virtual stock room while building a scan pool (before committing AddLine).
+local function PoolRoom(used, itemID)
+    local listed = stock[itemID]
+    if listed == nil then return math.huge end
+    return max(0, listed + Owned(itemID) - (used[itemID] or 0))
+end
+
+local function PoolFits(used, choice)
+    return min(PoolRoom(used, choice.crate.id), floor(PoolRoom(used, choice.bundle.id) / choice.bundle.count))
+end
+
+local function PoolTake(used, choice, count)
+    used[choice.crate.id] = (used[choice.crate.id] or 0) + count
+    local bid = choice.bundle.id
+    used[bid] = (used[bid] or 0) + choice.bundle.count * count
+end
+
+local function CommitCrateFills(list, choice, count)
+    if count <= 0 then return end
+    local bundle = choice.bundle
+    local crateLine = AddLine(list, choice.crate.id, count, choice.crate.fullName, "fill for Favor", choice.cratePrice)
+    AddLine(list, bundle.id, bundle.count * count, bundle.label, "crate filling", choice.unit)
+    if crateLine then
+        crateLine.outcomes = crateLine.outcomes or {}
+        crateLine.outcomes[#crateLine.outcomes + 1] = AddOutcome(list, {
+            kind = "crate",
+            coin = (choice.coin or 0) * count,
+            parts = {
+                { id = choice.crate.id, count = count },
+                { id = bundle.id, count = bundle.count * count },
+            },
+        })
+    end
+    list.favorBought = true
+    list.steps[#list.steps + 1] = format("Fill %dx %s with %dx %s, then hand them to %s: +%d Favor, +%s.",
+        count, choice.crate.name, bundle.count, bundle.label, ns.Vendor("crates"), choice.favor * count, ns.Coins(choice.coin * count))
+end
+
+-- Favor: (1) scan Per-favor order to goal×1.20 (2) re-rank by Real net (3) pick to goal only.
 local function AddFavor(list, favorNeeded)
     if favorNeeded <= 0 then return true end
     local choices = FavorChoices()
@@ -578,18 +658,34 @@ local function AddFavor(list, favorNeeded)
         list.warnings[#list.warnings + 1] = "No crate has both a crate price and a fill price yet."
         return false
     end
-    local left = favorNeeded
+    local scanTarget = favorNeeded * PLAN_SCAN_BUFFER
+    local used, pool, got = {}, {}, 0
     for _, choice in ipairs(choices) do
+        if got >= scanTarget then break end
+        local n = min(ceil((scanTarget - got) / choice.favor), PoolFits(used, choice))
+        if n > 0 then
+            local crateLive = PlanUnit(choice.crate.id)
+            local fillLive = PlanUnit(choice.bundle.id)
+            -- Real net money side needs scanned prices; skip ranking entry if missing.
+            local realNetEach = (crateLive and fillLive)
+                and ((choice.coin or 0) - crateLive - fillLive * choice.bundle.count)
+                or -math.huge
+            pool[#pool + 1] = { choice = choice, count = n, realNetEach = realNetEach }
+            PoolTake(used, choice, n)
+            got = got + choice.favor * n
+        end
+    end
+    table.sort(pool, function(a, b)
+        if a.realNetEach ~= b.realNetEach then return a.realNetEach > b.realNetEach end
+        return a.choice.each < b.choice.each
+    end)
+    local left = favorNeeded
+    for _, entry in ipairs(pool) do
         if left <= 0 then break end
-        local count = min(ceil(left / choice.favor), Fits(list, choice))
-        if count > 0 then
-            local bundle = choice.bundle
-            AddLine(list, choice.crate.id, count, choice.crate.fullName, "fill for Favor", choice.cratePrice)
-            AddLine(list, bundle.id, bundle.count * count, bundle.label, "crate filling", choice.unit)
-            left = left - count * choice.favor
-            list.favorBought = true
-            list.steps[#list.steps + 1] = format("Fill %dx %s with %dx %s, then hand them to %s: +%d Favor, +%s.",
-                count, choice.crate.name, bundle.count, bundle.label, ns.Vendor("crates"), choice.favor * count, ns.Coins(choice.coin * count))
+        local n = min(entry.count, ceil(left / entry.choice.favor), Fits(list, entry.choice))
+        if n > 0 then
+            CommitCrateFills(list, entry.choice, n)
+            left = left - entry.choice.favor * n
         end
     end
     if left > 0 then
@@ -606,92 +702,298 @@ function ns.PlanFavor(goal)
     return list
 end
 
-local function ReceiptCrates()
-    local list = {}
-    for _, crate in ipairs(ns.CRATES) do
-        if not ns.IsSkipped("receipts", crate.id) then
-            local price = ns.PriceOf(crate.id)
-            if price then list[#list + 1] = { crate = crate, price = price } end
-        end
+-- Shopping Estimate (copper) if extras were added to need — same rules as FinishPlan.
+local function PreviewEstimate(list, extras, extraUnits)
+    local ignoreBags = ns.db.planIgnoreBags
+    local useBank = not ns.db.planIgnoreBank
+    local total = 0
+    local seen = {}
+    local function costFor(itemID, need, unit)
+        if need <= 0 then return 0 end
+        local bags, bank = ns.CountStock(itemID, useBank)
+        local base = ignoreBags and bags or 0
+        local have = bags - base
+        local bankAmt = useBank and bank or 0
+        local short = max(0, need - have)
+        local fromBank = useBank and min(short, bankAmt) or 0
+        local buy = max(0, short - fromBank)
+        if buy <= 0 then return 0 end
+        if not unit or unit <= 0 then return 0 end
+        return unit * buy
     end
-    table.sort(list, function(a, b) return a.price < b.price end)
-    return list
-end
-
-function ns.PlanRep(goal)
-    local db = ns.db
-    local list = Blank("rep", goal)
-    local left = goal
-    local receiptRep = ns.RepOf(ns.RECEIPT_REP)
-    local crates = {}
-    if db.planReceipts then
-        if ns.CanBuyReceipts() then
-            crates = ReceiptCrates()
-            if #crates == 0 then list.warnings[#list.warnings + 1] = "No priced empty crate for receipts yet." end
-        else
-            list.warnings[#list.warnings + 1] = "Receipts need Friendly, so this list uses writs only."
-        end
+    for _, line in ipairs(list.lines) do
+        seen[line.id] = true
+        local need = line.need + (extras and extras[line.id] or 0)
+        total = total + costFor(line.id, need, line.unit or (extraUnits and extraUnits[line.id]))
     end
-    local favorChoices = FavorChoices()
-
-    local function NextCrate()
-        for _, entry in ipairs(crates) do
-            if Room(list, entry.crate.id) > 0 then return entry end
-        end
-    end
-    local function ReceiptEach()
-        local entry = NextCrate()
-        if not entry then return nil end
-        for _, choice in ipairs(favorChoices) do
-            if Fits(list, choice) > 0 then
-                return (entry.price + ns.RECEIPT_FAVOR * choice.each - ns.RECEIPT_COIN) / receiptRep
+    if extras then
+        for itemID, add in pairs(extras) do
+            if not seen[itemID] and add > 0 then
+                total = total + costFor(itemID, add, extraUnits and extraUnits[itemID])
             end
         end
     end
+    return total
+end
 
-    local writs, taken = {}, {}
-    if db.planWrits then
-        for _, order in ipairs(ns.WRITS) do
+-- Incomplete Craftsman's Writs only (permanent quest flag). Used by Rep / Everything profitable.
+local function IncompleteWritRows()
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
+    local rows = {}
+    for _, order in ipairs(ns.WRITS or {}) do
+        if not ns.WritDone(order, byWrit) then
             local row = ns.ScoreWrit(order)
-            if row.each and row.writID then writs[#writs + 1] = row end
+            if row.writID then
+                rows[#rows + 1] = row
+            end
         end
-        table.sort(writs, function(a, b) return a.each < b.each end)
     end
-    local function TakeWrits(onlyIfCheaper)
-        for _, row in ipairs(writs) do
-            if left <= 0 then return end
-            if not taken[row] then
-                local limit = onlyIfCheaper and ReceiptEach()
-                if limit and row.each >= limit then return end
-                local order = row.order
-                if Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
-                    taken[row] = true
-                    AddLine(list, row.writID, 1, order.title, "writ", row.writ)
-                    AddLine(list, order.item, order.count, order.label, "writ delivery", row.unit)
-                    left = left - row.rep
-                    list.writs = (list.writs or 0) + 1
-                    list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
+    return rows
+end
+
+local function CommitWrit(list, row)
+    local order = row.order
+    -- Belt-and-suspenders: completed writs never enter the buy list.
+    if ns.WritDone(order) then return end
+    local writLine = AddLine(list, row.writID, 1, order.title, "writ", row.writ)
+    AddLine(list, order.item, order.count, order.label, "writ delivery", row.unit)
+    if writLine then
+        writLine.outcomes = writLine.outcomes or {}
+        writLine.outcomes[#writLine.outcomes + 1] = AddOutcome(list, {
+            kind = "writ",
+            coin = row.coin or 0,
+            parts = {
+                { id = row.writID, count = 1 },
+                { id = order.item, count = order.count },
+            },
+        })
+    end
+    list.writs = (list.writs or 0) + 1
+    list.repTotal = (list.repTotal or 0) + (row.rep or 0)
+    list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
+end
+
+local function CommitReceipts(list, row, count)
+    if count <= 0 then return end
+    local crate = row.crate
+    local emptyLine = AddLine(list, crate.id, count, crate.fullName, "receipt, leave empty", row.empty)
+    if emptyLine then
+        emptyLine.outcomes = emptyLine.outcomes or {}
+        emptyLine.outcomes[#emptyLine.outcomes + 1] = AddOutcome(list, {
+            kind = "receipt",
+            coin = (ns.RECEIPT_COIN or 0) * count,
+            parts = {
+                { id = crate.id, count = count },
+            },
+        })
+    end
+    list.receipts = (list.receipts or 0) + count
+    list.repTotal = (list.repTotal or 0) + (row.rep or ns.RepOf(ns.RECEIPT_REP) or 0) * count
+    list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, crate.name)
+end
+
+-- Everything profitable: all positive-Real-net writs + 20% more by Cost per rep, then Real-net pick (buffer not delivered).
+-- budgetCopper nil/≤0 = no spend cap. With a budget: scan/evaluate while Estimate ≤ budget×1.20;
+-- commit only while Estimate ≤ stated budget (blank still = no limit).
+function ns.PlanProfit(budgetCopper)
+    local list = Blank("profit", 0)
+    list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+    local scored = {}
+    for _, row in ipairs(IncompleteWritRows()) do
+        local order = row.order
+        local writLive = PlanUnit(row.writID)
+        local matLive = PlanUnit(order.item)
+        -- Real net via PlanUnit (ladder → TSM Recent → Auctionator → native), not ScoreWrit.sum.
+        if writLive and matLive then
+            scored[#scored + 1] = {
+                row = row,
+                realNet = (row.coin or 0) - writLive - matLive * order.count,
+                each = row.each,
+            }
+        end
+    end
+
+    local profitable, rest = {}, {}
+    for _, entry in ipairs(scored) do
+        if entry.realNet > 0 then
+            profitable[#profitable + 1] = entry
+        else
+            rest[#rest + 1] = entry
+        end
+    end
+
+    if #profitable == 0 then
+        list.warnings[#list.warnings + 1] = "No profitable writs"
+        list.steps[#list.steps + 1] = "No profitable writs"
+        return list
+    end
+
+    -- +20% buffer: next-cheapest Cost per rep among non-profitable (same 1.20 scan ratio).
+    table.sort(rest, function(a, b)
+        if a.each and b.each and a.each ~= b.each then return a.each < b.each end
+        if a.each ~= nil and b.each == nil then return true end
+        if a.each == nil and b.each ~= nil then return false end
+        return (a.row.nameKey or "") < (b.row.nameKey or "")
+    end)
+    local bufferN = max(0, ceil(#profitable * PLAN_SCAN_BUFFER) - #profitable)
+    local pool = {}
+    for _, entry in ipairs(profitable) do
+        pool[#pool + 1] = entry
+    end
+    for i = 1, min(bufferN, #rest) do
+        pool[#pool + 1] = rest[i]
+    end
+
+    table.sort(pool, function(a, b)
+        if a.realNet ~= b.realNet then return a.realNet > b.realNet end
+        if a.each and b.each and a.each ~= b.each then return a.each < b.each end
+        return (a.row.nameKey or "") < (b.row.nameKey or "")
+    end)
+
+    local budget = list.budget
+    local scanBudget = budget and (budget * PLAN_SCAN_BUFFER) or nil
+    for _, entry in ipairs(pool) do
+        if entry.realNet > 0 then
+            local row = entry.row
+            local order = row.order
+            if Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
+                if budget then
+                    local extras = { [row.writID] = 1, [order.item] = order.count }
+                    local units = { [row.writID] = row.writ, [order.item] = row.unit }
+                    local nextEst = PreviewEstimate(list, extras, units)
+                    -- Scan buffer: stop evaluating once Estimate would pass budget×1.20.
+                    if nextEst > scanBudget then
+                        break
+                    end
+                    -- Buy only up to the stated Budget; over-budget but in-buffer is skip (later fits may buy).
+                    if nextEst <= budget then
+                        CommitWrit(list, row)
+                    end
+                else
+                    CommitWrit(list, row)
                 end
             end
         end
     end
-    TakeWrits(true)
 
-    local receipts = 0
-    while left > 0 do
-        local entry = NextCrate()
-        if not entry then break end
-        local count = min(ceil(left / receiptRep), Room(list, entry.crate.id))
-        if count <= 0 then break end
-        AddLine(list, entry.crate.id, count, entry.crate.fullName, "receipt, leave empty", entry.price)
-        left = left - count * receiptRep
-        receipts = receipts + count
-        list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, entry.crate.name)
+    if (list.writs or 0) > 0 then
+        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
+    elseif budget and #profitable > 0 then
+        list.warnings[#list.warnings + 1] = "Budget is too low for any profitable writ."
     end
+    return list
+end
+
+-- Rep: one pool of writs + receipts, Cost per rep ascending → scan goal×1.20 → Real net pick to goal.
+function ns.PlanRep(goal)
+    local db = ns.db
+    local list = Blank("rep", goal)
+    local left = goal
+    local candidates = {}
+
+    if db.planWrits then
+        for _, row in ipairs(IncompleteWritRows()) do
+            if row.each then
+                candidates[#candidates + 1] = { kind = "writ", each = row.each, rep = row.rep, row = row }
+            end
+        end
+    end
+
+    if db.planReceipts then
+        if ns.CanBuyReceipts() then
+            local favorEach, favorFrom = ns.CheapestFavor()
+            if not favorEach then
+                list.warnings[#list.warnings + 1] = "No priced Favor path for receipts yet."
+            end
+            local anyEmpty = false
+            for _, crate in ipairs(ns.CRATES) do
+                local row = ns.ScoreReceipt(crate, favorEach, favorFrom)
+                if row.empty then anyEmpty = true end
+                if row.each and row.crate then
+                    candidates[#candidates + 1] = { kind = "receipt", each = row.each, rep = row.rep, row = row }
+                end
+            end
+            if not anyEmpty then
+                list.warnings[#list.warnings + 1] = "No priced empty crate for receipts yet."
+            end
+        else
+            list.warnings[#list.warnings + 1] = "Receipts need Friendly, so this list uses writs only."
+        end
+    end
+
+    table.sort(candidates, function(a, b)
+        if a.each ~= b.each then return a.each < b.each end
+        if a.kind ~= b.kind then return a.kind < b.kind end
+        return (a.row.nameKey or "") < (b.row.nameKey or "")
+    end)
+
+    local scanTarget = goal * PLAN_SCAN_BUFFER
+    local pool, got, used = {}, 0, {}
+    for _, cand in ipairs(candidates) do
+        if got >= scanTarget then break end
+        if cand.kind == "writ" then
+            local row = cand.row
+            local order = row.order
+            if PoolRoom(used, row.writID) >= 1 and PoolRoom(used, order.item) >= order.count then
+                local writLive = PlanUnit(row.writID)
+                local matLive = PlanUnit(order.item)
+                local realNet = (writLive and matLive)
+                    and ((row.coin or 0) - writLive - matLive * order.count)
+                    or -math.huge
+                pool[#pool + 1] = {
+                    kind = "writ", each = cand.each, rep = cand.rep, count = 1,
+                    row = row, realNetEach = realNet,
+                }
+                used[row.writID] = (used[row.writID] or 0) + 1
+                used[order.item] = (used[order.item] or 0) + order.count
+                got = got + cand.rep
+            end
+        else
+            local row = cand.row
+            local n = min(ceil((scanTarget - got) / cand.rep), PoolRoom(used, row.crate.id))
+            if n > 0 then
+                local emptyLive = PlanUnit(row.crate.id)
+                local realNetEach = emptyLive and ((ns.RECEIPT_COIN or 0) - emptyLive) or -math.huge
+                pool[#pool + 1] = {
+                    kind = "receipt", each = cand.each, rep = cand.rep, count = n,
+                    row = row, realNetEach = realNetEach,
+                }
+                used[row.crate.id] = (used[row.crate.id] or 0) + n
+                got = got + cand.rep * n
+            end
+        end
+    end
+
+    table.sort(pool, function(a, b)
+        if a.realNetEach ~= b.realNetEach then return a.realNetEach > b.realNetEach end
+        if a.each ~= b.each then return a.each < b.each end
+        return a.kind < b.kind
+    end)
+
+    for _, entry in ipairs(pool) do
+        if left <= 0 then break end
+        if entry.kind == "writ" then
+            local row = entry.row
+            local order = row.order
+            if Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
+                CommitWrit(list, row)
+                left = left - entry.rep
+            end
+        else
+            local row = entry.row
+            local n = min(entry.count, ceil(left / entry.rep), Room(list, row.crate.id))
+            if n > 0 then
+                CommitReceipts(list, row, n)
+                left = left - entry.rep * n
+            end
+        end
+    end
+
+    local receipts = list.receipts or 0
     if receipts > 0 then
         local favorNeeded = receipts * ns.RECEIPT_FAVOR
         local have = db.planBalance and (ns.FavorOnHand() or 0) or 0
-        list.receipts = receipts
+        local receiptRep = ns.RepOf(ns.RECEIPT_REP)
         list.steps[#list.steps + 1] = format("Buy %d %s from %s (%d Favor). Stamp one on each empty crate, then hand them to %s: +%d rep.",
             receipts, ns.RECEIPT_LABEL, ns.Vendor("scribe"), favorNeeded, ns.Vendor("crates"), receipts * receiptRep)
         AddFavor(list, favorNeeded - have)
@@ -699,9 +1001,9 @@ function ns.PlanRep(goal)
             list.steps[#list.steps + 1] = "Hand in the filled crates first. Their Favor pays for the receipts."
         end
     end
-    TakeWrits(false)
+
     if (list.writs or 0) > 0 then
-        list.steps[#list.steps + 1] = "Each writ can be delivered once today. Skip any you already turned in."
+        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
     end
     if left > 0 then
         list.short = left
@@ -734,7 +1036,16 @@ end
 
 function ns.BuildPlan()
     local db = ns.db
-    local list = db.goalKind == "rep" and ns.PlanRep(db.goal) or ns.PlanFavor(db.goal)
+    local list
+    if db.goalKind == "rep" then
+        list = ns.PlanRep(db.goal)
+    elseif db.goalKind == "profit" then
+        local budget = tonumber(db.planBudgetCopper)
+        if not budget or budget <= 0 then budget = nil end
+        list = ns.PlanProfit(budget)
+    else
+        list = ns.PlanFavor(db.goal)
+    end
     return ns.FinishPlan(list)
 end
 
@@ -812,22 +1123,28 @@ local function SearchNext()
     if RefreshBuy then RefreshBuy() end
 end
 
-local function HasLadder(itemID)
+HasLadder = function(itemID)
     local entries = itemID and ladders[itemID]
     return entries ~= nil and #entries > 0
 end
 
--- Walk cheapest lots first. Commodities can take partial stacks; whole (unstackable)
--- auctions are taken only when the full lot fits the remaining need.
-local function LiveCost(itemID, want)
+-- Walk cheapest lots first. Commodities can take partial stacks.
+-- Whole (item) auctions must be bought entire: a lot larger than need still counts as
+-- available (fills `remaining`) at the full buyout — otherwise writ papers listed only
+-- in oversized stacks showed Listed "none".
+LiveCost = function(itemID, want)
     local got, total = 0, 0
     for _, entry in ipairs(ladders[itemID] or {}) do
         if got >= want then break end
         local remaining = want - got
         local take, cost = 0, 0
         if entry.whole then
-            if entry.qty > 0 and entry.qty <= remaining then
-                take = entry.qty
+            if entry.qty > 0 and remaining > 0 then
+                if entry.qty <= remaining then
+                    take = entry.qty
+                else
+                    take = remaining
+                end
                 cost = entry.buyout or (entry.unit * entry.qty)
             end
         else
@@ -857,6 +1174,70 @@ local function ApplyLive(list)
             end
         end
     end
+    if list.scanned and ns.ComputePlanRealNets then ns.ComputePlanRealNets(list) end
+end
+
+-- Unit copper for Real net parts: live ladder → RealNetPriceOf (TSM Recent → Auctionator → native).
+local function RealNetUnit(list, itemID)
+    if HasLadder(itemID) then
+        local got, total = LiveCost(itemID, 1)
+        if got >= 1 and total and total > 0 then return total end
+        local entries = ladders[itemID]
+        if entries and entries[1] and entries[1].unit and entries[1].unit > 0 then
+            return entries[1].unit
+        end
+    end
+    if ns.RealNetPriceOf then return ns.RealNetPriceOf(itemID) end
+    return ns.ScannedPriceOf and ns.ScannedPriceOf(itemID) or nil
+end
+
+local function RealNetPartCost(list, itemID, count)
+    count = count or 0
+    if count <= 0 then return 0 end
+    if HasLadder(itemID) then
+        local got, total = LiveCost(itemID, count)
+        if got >= count and total then return total end
+        local unit = RealNetUnit(list, itemID)
+        if got > 0 and total and unit then
+            return total + unit * (count - got)
+        end
+    end
+    local unit = RealNetUnit(list, itemID)
+    return unit and unit * count or nil
+end
+
+-- Profit-signed Real net per planned outcome (writ / crate fill / receipt).
+-- Only after list.scanned; otherwise column/footer show a dash.
+function ns.ComputePlanRealNets(list)
+    if not list then return end
+    list.realNetTotal = nil
+    for _, outcome in ipairs(list.outcomes or {}) do
+        outcome.realNet = nil
+    end
+    if not list.scanned then return end
+    local sum, allOk = 0, true
+    local any = false
+    for _, outcome in ipairs(list.outcomes or {}) do
+        any = true
+        local spent = 0
+        for _, part in ipairs(outcome.parts or {}) do
+            local cost = RealNetPartCost(list, part.id, part.count)
+            if cost == nil then
+                spent = nil
+                break
+            end
+            spent = spent + cost
+        end
+        if spent ~= nil then
+            outcome.realNet = (outcome.coin or 0) - spent
+            sum = sum + outcome.realNet
+        else
+            allOk = false
+        end
+    end
+    if allOk then
+        list.realNetTotal = any and sum or 0
+    end
 end
 
 local function Shortages(list)
@@ -885,8 +1266,7 @@ local function FinishSurvey()
     ApplyLive(plan)
     local short = Shortages(plan)
     if #short > 0 and survey.pass < MAX_PASSES then
-        survey.replanned = survey.replanned or {}
-        for _, name in ipairs(short) do survey.replanned[#survey.replanned + 1] = name end
+        -- Quiet rebuild: single-use writs rebuild often; do not announce "rebuilt around".
         plan = ns.BuildPlan()
         ApplyLive(plan)
         if sheet then sheet:Refresh() end
@@ -897,12 +1277,15 @@ local function FinishSurvey()
         end
     end
     plan.scanned = true
-    -- If the live query never answered, fall back to the price-book unit so a
-    -- successful native/TSM/Auctionator scan is not reported as "no answer".
+    -- If the live query never answered, seed from Real net price order (not Estimate units alone).
     for _, line in ipairs(plan.lines) do
-        if line.buy > 0 and not HasLadder(line.id) and line.unit and line.unit > 0 then
-            ladders[line.id] = { { unit = line.unit, qty = line.buy } }
-            stock[line.id] = line.buy
+        if line.buy > 0 and not HasLadder(line.id) then
+            local unit = (ns.RealNetPriceOf and ns.RealNetPriceOf(line.id))
+                or (ns.ScannedPriceOf and ns.ScannedPriceOf(line.id))
+            if unit and unit > 0 then
+                ladders[line.id] = { { unit = unit, qty = line.buy } }
+                stock[line.id] = line.buy
+            end
         end
     end
     ApplyLive(plan)
@@ -912,25 +1295,24 @@ local function FinishSurvey()
             if line.liveTotal then live = live + line.liveTotal end
             if not HasLadder(line.id) then
                 missing[#missing + 1] = line.name
-            elseif line.unit and stock[line.id] == line.buy and #(ladders[line.id]) == 1
-                and ladders[line.id][1].unit == line.unit then
-                usedBook = true
+            else
+                local unit = (ns.RealNetPriceOf and ns.RealNetPriceOf(line.id))
+                    or (ns.ScannedPriceOf and ns.ScannedPriceOf(line.id))
+                if unit and stock[line.id] == line.buy and #(ladders[line.id]) == 1
+                    and ladders[line.id][1].unit == unit then
+                    usedBook = true
+                end
             end
         end
     end
     plan.liveTotal, plan.unchecked = live, #missing
-    -- Rebuild cycles: StartSurvey sets pass=1; each rebuild does pass = pass + 1.
-    plan.rebuildCount = math.max(0, (survey.pass or 1) - 1)
     local parts = {}
-    if survey.replanned and #survey.replanned > 0 then
-        parts[#parts + 1] = "|cffff8000rebuilt around: " .. table.concat(survey.replanned, ", ") .. "|r"
-    end
     short = Shortages(plan)
     if #short > 0 then parts[#parts + 1] = "|cffff4040still short: " .. table.concat(short, ", ") .. "|r" end
     if #missing > 0 then
         parts[#parts + 1] = "|cffb4b4bcno live AH reply for: " .. table.concat(missing, ", ") .. "|r"
     elseif usedBook then
-        parts[#parts + 1] = "|cffb4b4bcsome lines use saved price-book estimates where live AH did not reply|r"
+        parts[#parts + 1] = "|cffb4b4bcsome lines use Real net book prices where live AH did not reply|r"
     end
     if #parts == 0 then
         plan.checkNote = "|cff146614Auction check: everything on the list is listed.|r"
@@ -970,10 +1352,14 @@ local function HarvestSurvey(itemID)
     return entries
 end
 
-local function Remember(itemID, entries)
+-- forceAdvance: empty result may advance to the next line (timeout / confirmed empty).
+-- Without it, an empty harvest is ignored so a later item-results event can still fill
+-- the ladder (writ papers are item auctions; commodity-updated often fires first empty).
+local function Remember(itemID, entries, forceAdvance)
     if HasLadder(itemID) then return end
-    -- Empty harvest must not lock the item; FinishSurvey can still use the book price.
     if not entries or #entries == 0 then
+        if not forceAdvance then return end
+        -- Empty harvest must not lock the item; FinishSurvey can still use the book price.
         survey.token = survey.token + 1
         C_Timer.After(0.05, SurveyStep)
         return
@@ -997,7 +1383,7 @@ local function SendSurvey()
     C_Timer.After(SURVEY_WAIT, function()
         if not (survey.on and survey.token == token and survey.line and survey.line.id == itemID) then return end
         if HasLadder(itemID) then return end
-        Remember(itemID, HarvestSurvey(itemID))
+        Remember(itemID, HarvestSurvey(itemID), true)
     end)
 end
 
@@ -1027,7 +1413,7 @@ function StartSurvey(again)
     if not again then
         wipe(ladders)
         wipe(stock)
-        survey.pass, survey.replanned, survey.tried = 1, nil, {}
+        survey.pass, survey.tried = 1, {}
     end
     survey.total = 0
     for _, line in ipairs(plan.lines) do
@@ -1044,7 +1430,12 @@ end
 local function SurveyCommodity(itemID)
     if not (survey.on and survey.line) or itemID ~= survey.line.id then return false end
     if HasLadder(itemID) then return true end
-    Remember(itemID, HarvestSurvey(itemID))
+    -- Writ papers and other item-auctions often get a commodity-updated with 0 rows
+    -- before ITEM_SEARCH_RESULTS_UPDATED. Do not treat that as "none" / advance.
+    local nComm = C_AuctionHouse.GetNumCommoditySearchResults and
+        (C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0) or 0
+    if nComm == 0 then return true end
+    Remember(itemID, HarvestSurvey(itemID), true)
     return true
 end
 
@@ -1053,7 +1444,7 @@ local function SurveyItem(itemKey)
     if type(itemKey) == "table" and itemKey.itemID and itemKey.itemID ~= survey.line.id then return false end
     local itemID = survey.line.id
     if HasLadder(itemID) then return true end
-    Remember(itemID, HarvestSurvey(itemID))
+    Remember(itemID, HarvestSurvey(itemID), true)
     return true
 end
 
@@ -1178,18 +1569,41 @@ local function OnItem(itemKey)
 end
 
 local COLS = {
-    { key = "name", title = "Item", width = 210, justify = "LEFT" },
-    { key = "why", title = "For", width = 130, justify = "LEFT" },
-    { key = "need", title = "Need", width = 48 },
-    { key = "have", title = "Have", width = 48 },
-    { key = "buy", title = "Buy", width = 56 },
-    { key = "est", title = "Estimate", width = 100 },
-    { key = "live", title = "Listed", width = 120 },
+    { key = "name", title = "Item", width = 190, justify = "LEFT" },
+    { key = "why", title = "For", width = 120, justify = "LEFT" },
+    { key = "need", title = "Need", width = 44 },
+    { key = "have", title = "Have", width = 44 },
+    { key = "buy", title = "Buy", width = 52 },
+    { key = "est", title = "Estimate", width = 90 },
+    { key = "live", title = "Listed", width = 110 },
+    { key = "realNet", title = "Real net", width = 100 },
 }
+local PLAN_ROW_W = 0
+for _, col in ipairs(COLS) do PLAN_ROW_W = PLAN_ROW_W + col.width end
 
 local function MakeCheck(parent, label, x, y, apply)
     local box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     box:SetSize(22, 22)
+    box:SetPoint("TOPLEFT", x, y)
+    local text = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("LEFT", box, "RIGHT", 2, 0)
+    text:SetText(label)
+    ns.UseQuestFont(text, 11)
+    box.label = text
+    box:SetScript("OnClick", function(self) apply(self:GetChecked() and true or false) end)
+    return box
+end
+
+-- Circular radios for mutually exclusive Plan choices (same template as Options sparkle modes).
+local function MakeRadio(parent, label, x, y, apply)
+    local box
+    local ok = pcall(function()
+        box = CreateFrame("CheckButton", nil, parent, "UIRadioButtonTemplate")
+    end)
+    if not (ok and box) then
+        box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    end
+    box:SetSize(16, 16)
     box:SetPoint("TOPLEFT", x, y)
     local text = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetPoint("LEFT", box, "RIGHT", 2, 0)
@@ -1241,30 +1655,40 @@ local function BuildSheet(parent)
     aim:SetText("Aim for")
     ns.UseQuestFont(aim, 13)
     local edit = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-    edit:SetSize(60, 20)
+    edit:SetSize(96, 20)
     edit:SetPoint("LEFT", aim, "RIGHT", 10, 0)
     edit:SetAutoFocus(false)
-    edit:SetNumeric(true)
-    edit:SetMaxLetters(6)
+    edit:SetMaxLetters(24)
     panel.edit = edit
 
-    panel.favor = MakeCheck(panel, "Favor", 160, -28, function()
-        ns.db.goalKind = "favor"
+    -- One row (mutual exclusive radios): Favor | Reputation | Everything profitable | Build.
+    panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
+        if on then ns.db.goalKind = "favor" end
         panel:Sync()
     end)
-    panel.rep = MakeCheck(panel, "Reputation", 250, -28, function()
-        ns.db.goalKind = "rep"
+    panel.favor:ClearAllPoints()
+    panel.favor:SetPoint("LEFT", edit, "RIGHT", 8, 0)
+    panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
+        if on then ns.db.goalKind = "rep" end
         panel:Sync()
     end)
+    panel.rep:ClearAllPoints()
+    panel.rep:SetPoint("LEFT", panel.favor.label, "RIGHT", 6, 0)
+    panel.profit = MakeRadio(panel, "Everything profitable", 0, 0, function(on)
+        if on then ns.db.goalKind = "profit" end
+        panel:Sync()
+    end)
+    panel.profit:ClearAllPoints()
+    panel.profit:SetPoint("LEFT", panel.rep.label, "RIGHT", 6, 0)
     local build = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     build:SetSize(90, 22)
-    build:SetPoint("TOPLEFT", 340, -28)
+    build:SetPoint("LEFT", panel.profit.label, "RIGHT", 8, 0)
     build:SetText("Build list")
     ns.UseButtonFont(build:GetFontString(), 11)
     build:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Build list", 1, 0.82, 0)
-        GameTooltip:AddLine("Build a Favor or reputation shopping list from the aim above, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
+        GameTooltip:AddLine("Build a Favor, reputation, or everything-profitable shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     build:SetScript("OnLeave", function()
@@ -1288,25 +1712,6 @@ local function BuildSheet(parent)
     rule:SetPoint("TOPLEFT", inv, "TOPLEFT", 0, 2)
     rule:SetPoint("BOTTOMLEFT", inv, "BOTTOMLEFT", 0, 2)
     panel.invRule = rule
-    -- Scan-reliability warning: 64x64 left of invRule (rule ~82 tall → ~9px clear above/below).
-    local warnIcon = CreateFrame("Button", nil, panel)
-    warnIcon:SetSize(64, 64)
-    warnIcon:SetPoint("RIGHT", rule, "LEFT", -6, 0)
-    warnIcon:EnableMouse(true)
-    warnIcon:Hide()
-    local warnTex = warnIcon:CreateTexture(nil, "ARTWORK")
-    warnTex:SetAllPoints()
-    warnTex:SetTexture("Interface\\AddOns\\CrateClerk\\media\\WarningSign")
-    warnIcon.texture = warnTex
-    warnIcon:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("The list is large, so the prices and availablility may be unreliable. Enter smaller favor/rep goals for more predictable shopping.", 1, 0.82, 0, true)
-        GameTooltip:Show()
-    end)
-    warnIcon:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
-    panel.scanWarn = warnIcon
     panel.ignore = MakeCheck(inv, "Ignore bags", 10, 0, function(on) ApplyIgnore("planIgnoreBags", on) end)
     panel.ignoreBank = MakeCheck(inv, "Ignore bank", 10, -26, function(on) ApplyIgnore("planIgnoreBank", on) end)
     panel.restock = MakeCheck(inv, "Restock / move from bank", 10, -52, function(on) ns.db.planRestock = on end)
@@ -1324,10 +1729,12 @@ local function BuildSheet(parent)
     panel.writs = MakeCheck(panel, "Include writs", 16, -52, function(on) ns.db.planWrits = on end)
     panel.receipts = MakeCheck(panel, "Include receipts", 140, -52, function(on) ns.db.planReceipts = on end)
     panel.balance = MakeCheck(panel, "Count Favor on hand", 300, -52, function(on) ns.db.planBalance = on end)
+    -- aim label kept for Sync show/hide with the goal edit when Everything profitable is on.
+    panel.aim = aim
 
     -- Writ materials controls in their own box.
     local writBox = CreateFrame("Frame", nil, panel)
-    writBox:SetSize(236, 30)
+    writBox:SetSize(156, 30)
     writBox:SetPoint("TOPLEFT", 14, -74)
     StrokeBox(writBox, 0.62, 0.55, 0.32, 1)
     local writFill = writBox:CreateTexture(nil, "BACKGROUND")
@@ -1343,24 +1750,14 @@ local function BuildSheet(parent)
     panel.readyWrits:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Buy items for writs", 1, 0.82, 0)
-        GameTooltip:AddLine("Show materials for every Craftsman's Writ item in your bags (even if you already turned one in today). Then use Proceed/Buy (or Search all in TSM). With +dupes, also covers extra owned copies.", 1, 1, 1, true)
+        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     panel.readyWrits:SetScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
     end)
-    panel.dupes = MakeCheck(writBox, "+dupes", 0, 0, function(on) ns.db.planWritDupes = on end)
-    panel.dupes:ClearAllPoints()
-    panel.dupes:SetPoint("LEFT", panel.readyWrits, "RIGHT", 8, 0)
-    panel.dupes:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Duplicate writ copies", 1, 0.82, 0)
-        GameTooltip:AddLine("Only one copy of a writ can be handed in per day. When checked, also buy materials for extra owned copies of the same writ beyond that one daily turn-in.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    panel.dupes:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
+    -- +dupes removed: writs are one-time; each unfinished title is counted once.
+    panel.dupes = nil
 
     local x = 16
     for _, col in ipairs(COLS) do
@@ -1426,13 +1823,13 @@ local function BuildSheet(parent)
     listHold:SetPoint("TOPLEFT", 16, -130)
     listHold:SetPoint("BOTTOMRIGHT", -14, 148)
     local content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(720, 1)
+    content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
     panel.listScroll, panel.listHold = scroll, listHold
     panel.rows = {}
     for i = 1, 30 do
         local row = CreateFrame("Button", nil, content)
-        row:SetSize(720, 16)
+        row:SetSize(PLAN_ROW_W, 16)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * 16)
         row:RegisterForClicks("LeftButtonUp")
         local tint = row:CreateTexture(nil, "BACKGROUND")
@@ -1555,30 +1952,6 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    local function PlanScanUnreliable(list)
-        if not list or not list.scanned then return false end
-        if (list.rebuildCount or 0) > 1 then return true end
-        local note = list.checkNote and tostring(list.checkNote):lower() or ""
-        if note:find("still short", 1, true) then return true end
-        for _, line in ipairs(list.lines or {}) do
-            if line.buy and line.buy > 0 and line.est and line.liveTotal
-                and line.liveTotal >= line.est * 1.25 then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function UpdateScanWarn()
-        local icon = panel.scanWarn
-        if not icon then return end
-        if PlanScanUnreliable(plan) then
-            icon:Show()
-        else
-            icon:Hide()
-        end
-    end
-
     function RefreshBankButton()
         local btn = panel.bankButton
         if not btn then return end
@@ -1595,18 +1968,34 @@ local function BuildSheet(parent)
     function panel:Sync()
         local db = ns.db
         local book = ns.PriceBook()
-        self.favor:SetChecked(db.goalKind ~= "rep")
-        self.rep:SetChecked(db.goalKind == "rep")
-        local rep = db.goalKind == "rep"
+        local kind = db.goalKind or "favor"
+        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" then kind = "favor" end
+        self.favor:SetChecked(kind == "favor")
+        self.rep:SetChecked(kind == "rep")
+        self.profit:SetChecked(kind == "profit")
+        local rep = kind == "rep"
+        local profit = kind == "profit"
         self.writs:SetShown(rep)
         self.receipts:SetShown(rep)
         self.balance:SetShown(rep)
+        self.aim:Show()
+        self.edit:Show()
+        if profit then
+            self.aim:SetText("Budget:")
+            self.edit:SetNumeric(false)
+            local copper = tonumber(db.planBudgetCopper)
+            self.edit:SetText((copper and copper > 0 and ns.FormatMoneyInput) and ns.FormatMoneyInput(copper) or "")
+        else
+            self.aim:SetText("Aim for")
+            self.edit:SetNumeric(true)
+            self.edit:SetText(tostring(db.goal or 100))
+        end
         self.writs:SetChecked(db.planWrits)
+        -- planWritDupes kept in SavedVariables for compatibility but unused (one-time writs).
         self.receipts:SetChecked(db.planReceipts)
         self.balance:SetChecked(db.planBalance)
         self.ignore:SetChecked(db.planIgnoreBags)
         self.ignoreBank:SetChecked(db.planIgnoreBank)
-        self.dupes:SetChecked(db.planWritDupes)
         self.restock:SetChecked(db.planRestock)
         self.restock:SetShown(book == "TSM")
         if book == "TSM" then
@@ -1626,46 +2015,67 @@ local function BuildSheet(parent)
         plan = nil
         Status("")
         self:Refresh()
-        UpdateScanWarn()
     end
 
     local function PricePlanList()
         if ns.AuctionHouseOpen and ns.AuctionHouseOpen() then
             StartSurvey()
         else
+            -- Seed Real net ladders from RealNetPriceOf order when AH is closed.
             for _, line in ipairs(plan.lines) do
-                if line.buy > 0 and line.unit and line.unit > 0 then
-                    ladders[line.id] = { { unit = line.unit, qty = line.buy } }
-                    stock[line.id] = line.buy
+                if line.buy > 0 then
+                    local unit = (ns.RealNetPriceOf and ns.RealNetPriceOf(line.id))
+                        or (ns.ScannedPriceOf and ns.ScannedPriceOf(line.id))
+                    if unit and unit > 0 then
+                        ladders[line.id] = { { unit = unit, qty = line.buy } }
+                        stock[line.id] = line.buy
+                    end
                 end
             end
-            ApplyLive(plan)
             plan.scanned = true
-            plan.rebuildCount = 0
-            -- TSM already has live DB prices; this AH reminder is only for Auctionator/native.
-            if ns.PriceBook() ~= "TSM" then
-                plan.checkNote = "|cffb4b4bcOpen the AH and press the button again for live price check.|r"
-            else
-                plan.checkNote = nil
-            end
+            ApplyLive(plan) -- ComputePlanRealNets runs once scanned
+            plan.checkNote = "|cffb4b4bcOpen the AH and press the button again for live price check.|r"
             panel:Refresh()
         end
     end
 
     function panel:Make()
-        local goal = tonumber(edit:GetText())
-        if not goal or goal <= 0 then
-            Status("|cffff4040Type how much Favor or reputation you want.|r")
-            return
+        if ns.db.goalKind == "profit" then
+            local raw = (edit:GetText() or ""):match("^%s*(.-)%s*$") or ""
+            if raw == "" then
+                ns.db.planBudgetCopper = nil
+            else
+                local copper = ns.ParseMoney and ns.ParseMoney(raw)
+                if copper == nil then
+                    Status("|cffff4040Budget examples: 5g, 5g 30s, 30s, 12c — or leave empty for no limit.|r")
+                    return
+                end
+                ns.db.planBudgetCopper = copper
+                edit:SetText(ns.FormatMoneyInput(copper))
+            end
+        else
+            local goal = tonumber(edit:GetText())
+            if not goal or goal <= 0 then
+                Status("|cffff4040Type how much Favor or reputation you want.|r")
+                return
+            end
+            ns.db.goal = goal
         end
-        ns.db.goal = goal
         ResetBuy(true)
         survey.on = false
         survey.token = survey.token + 1
         wipe(stock)
         wipe(ladders)
         plan = ns.BuildPlan()
-        plan.rebuildCount = 0
+        if ns.db.goalKind == "profit" and plan.warnings then
+            for _, warning in ipairs(plan.warnings) do
+                if warning == "No profitable writs" then
+                    Status("|cffff4040No profitable writs|r")
+                    self:Refresh()
+                    return
+                end
+            end
+        end
         local buying = 0
         for _, line in ipairs(plan.lines) do
             if line.buy > 0 then buying = buying + 1 end
@@ -1714,15 +2124,31 @@ local function BuildSheet(parent)
                 else
                     row.cells.have:SetText(bags > 0 and bags or DIM)
                 end
-                -- Buy / Estimate / Listed: bank-covered → note; bags-covered → blank; else prices.
-                local buyW, estW, liveW = COLS[5].width, COLS[6].width, COLS[7].width
+                -- Buy / Estimate / Listed / Real net: bank-covered → note; bags-covered → blank; else prices.
+                local buyW, estW, liveW, netW = COLS[5].width, COLS[6].width, COLS[7].width, COLS[8].width
+                local function RealNetText(owner)
+                    local bag = owner and owner.outcomes
+                    if not bag or #bag == 0 then return "" end
+                    if not plan.scanned then return "|cff808080—|r" end
+                    local sum, ok = 0, true
+                    for _, outcome in ipairs(bag) do
+                        if outcome.realNet == nil then
+                            ok = false
+                            break
+                        end
+                        sum = sum + outcome.realNet
+                    end
+                    if not ok then return "|cff808080no prices|r" end
+                    return ns.Coins(sum, nil, true)
+                end
                 if line.buy <= 0 and fromBank > 0 then
-                    -- One label centered across Buy + Estimate + Listed.
-                    row.cells.buy:SetWidth(buyW + estW + liveW - 6)
+                    -- One label centered across Buy + Estimate + Listed + Real net.
+                    row.cells.buy:SetWidth(buyW + estW + liveW + netW - 6)
                     row.cells.buy:SetJustifyH("CENTER")
                     row.cells.buy:SetText("|cffc4a15aGet items from the bank|r")
                     row.cells.est:SetText("")
                     row.cells.live:SetText("")
+                    row.cells.realNet:SetText("")
                 else
                     row.cells.buy:SetWidth(buyW - 6)
                     row.cells.buy:SetJustifyH("RIGHT")
@@ -1744,11 +2170,13 @@ local function BuildSheet(parent)
                             live = "|cffb4b4bc?|r"
                         end
                         row.cells.live:SetText(live)
+                        row.cells.realNet:SetText(RealNetText(line))
                     else
-                        -- Need already covered in bags: leave buy/estimate/listed blank.
+                        -- Need already covered in bags: shopping cols blank; Real net still on outcome owner.
                         row.cells.buy:SetText("")
                         row.cells.est:SetText("")
                         row.cells.live:SetText("")
+                        row.cells.realNet:SetText(RealNetText(line))
                     end
                 end
                 row:Show()
@@ -1769,8 +2197,24 @@ local function BuildSheet(parent)
             if #plan.warnings > 0 then text = text .. "\n|cffff4040" .. table.concat(plan.warnings, "\n") .. "|r" end
             if plan.checkNote then text = text .. "\n" .. plan.checkNote end
             self.steps:SetText(text ~= "" and text or "Nothing to buy.")
-            self.total:SetText(format("Estimate: %s%s", ns.Coins(plan.total),
-                plan.scanned and ("    Listed now: " .. ns.Coins(plan.liveTotal)) or ""))
+            local footer = format("Estimate: %s", ns.Coins(plan.total))
+            if plan.scanned then
+                footer = footer .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
+            end
+            if (plan.repTotal or 0) > 0 then
+                local repText = ns.Grouped and ns.Grouped(plan.repTotal) or tostring(plan.repTotal)
+                footer = footer .. format("    Rep: +%s", repText)
+            end
+            if not plan.scanned then
+                footer = footer .. "    Real net profit: |cff808080—|r"
+            elseif plan.realNetTotal ~= nil then
+                local net = plan.realNetTotal
+                local label = net < 0 and "Real net loss:" or "Real net profit:"
+                footer = footer .. "    " .. label .. " " .. ns.Coins(net, nil, true)
+            else
+                footer = footer .. "    Real net profit: |cff808080no prices|r"
+            end
+            self.total:SetText(footer)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
         end
         if self.stepsScroll and self.stepsChild then
@@ -1784,7 +2228,6 @@ local function BuildSheet(parent)
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
-        UpdateScanWarn()
     end
 
     function RefreshBuy()
@@ -1828,25 +2271,25 @@ local function BuildSheet(parent)
     end
 
     local function BuyReadyWrits()
-        -- Any owned writ item in bags, even if already turned in today (extra copies)
-        -- or materials already on hand. Skip ticks still exclude.
+        -- Owned unfinished writs only; each title once. Same CommitWrit outcomes as Build list
+        -- so Real net (coin − writ − mats via PlanUnit / RealNetPriceOf) is computed.
         local list = Blank("writs", 0)
         local seen = {}
         for _, order in ipairs(ns.WRITS or {}) do
             local writID = ns.WritItemID(order)
-            if writID and not seen[writID] and not ns.IsSkipped("writs", writID) then
+            if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
                 local owned = ns.CountItem(writID) or 0
                 if owned > 0 then
                     seen[writID] = true
-                    local copies = ns.db.planWritDupes and owned or 1
-                    local why = copies > 1 and format("%d writs", copies) or "writ"
-                    AddLine(list, order.item, order.count * copies,
-                        ns.ItemLabel(order.item, order.label), why, ns.PriceOf(order.item))
+                    local row = ns.ScoreWrit and ns.ScoreWrit(order)
+                    if row and row.writID then
+                        CommitWrit(list, row)
+                    end
                 end
             end
         end
         if #list.lines == 0 then
-            Status("No writ items in your bags to buy materials for.")
+            Status("No unfinished writ items in your bags to buy materials for.")
             return
         end
         ResetBuy(true)
@@ -1993,10 +2436,8 @@ watch:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_REGEN_DISABLED" then
         if withdraw.on then FinishWithdraw("combat") end
     elseif event == "BAG_UPDATE_DELAYED" or event == "BAG_UPDATE" then
-        -- Mid-run: plan counts refresh after each settled move. Full window refresh waits for FinishWithdraw.
-        if not withdraw.on and plan and sheet and sheet:IsShown() then
-            RefreshPlanCounts()
-        end
+        -- Mid-run withdraw still settles via FinishWithdraw; otherwise debounce plan counts.
+        SchedulePlanBagRefresh()
     end
 end)
 for _, event in ipairs({

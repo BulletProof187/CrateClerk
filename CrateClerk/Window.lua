@@ -73,11 +73,25 @@ function ns.PaintBorder(frame)
     end)
 end
 
-local TINT = {
-    done = { 0.376, 0.753, 0.439, 0.45 },
-    ready = { 0.910, 0.816, 0.282, 0.42 },
-    short = { 0.85, 0.25, 0.25, 0.42 },
-}
+-- Writs-tab row wash: same RGB as Tips.lua ns.WRIT_TINT overlays; stronger alpha over stripes.
+local ROW_TINT_ALPHA = 0.50
+local function WritRowTintColor(kind)
+    local base = ns.WRIT_TINT and ns.WRIT_TINT[kind]
+    if not base then return nil end
+    return base[1], base[2], base[3], ROW_TINT_ALPHA
+end
+
+-- green = completed always; yellow/orange/red only when the writ item is in bags
+-- (not bank). Required-item location still drives yellow/orange/red.
+local function WritRowTintKind(order, byWrit, writBags)
+    if not order then return nil end
+    if ns.WritDone and ns.WritDone(order, byWrit) then return "green" end
+    if not writBags or writBags <= 0 then return nil end
+    local where = ns.WritRequiredItemWhere and ns.WritRequiredItemWhere(order)
+    if where == "bags" then return "yellow" end
+    if where == "bank" then return "orange" end
+    return "red"
+end
 
 local PAGES = {
     crates = {
@@ -90,7 +104,7 @@ local PAGES = {
         { key = "fill", title = "Fill", width = 74, sort = "fill" },
         { key = "favor", title = "Favor", width = 42, sort = "favor" },
         { key = "coin", title = "Coin", width = 70, sort = "coin" },
-        { key = "each", title = "Each", width = 84, sort = "each" },
+        { key = "each", title = "Per favor", width = 96, sort = "each" },
     },
     writs = {
         { key = "skip", title = "Skip", width = 32 },
@@ -101,9 +115,10 @@ local PAGES = {
         { key = "items", title = "Items", width = 40, sort = "items" },
         { key = "writ", title = "Writ", width = 100, sort = "writ" },
         { key = "materials", title = "Materials", width = 100, sort = "materials" },
-        { key = "sum", title = "Sum", width = 100, sort = "sum" },
+        { key = "sum", title = "Net profit", width = 110, sort = "sum" },
         { key = "rep", title = "Rep", width = 40, sort = "rep" },
-        { key = "each", title = "Each", width = 84, sort = "each" },
+        { key = "each", title = "Cost per rep*", width = 120, sort = "each", warn = true,
+          tip = "Less = better. Negative values mean net profit on top of the rep." },
     },
     receipts = {
         { key = "skip", title = "Skip", width = 32 },
@@ -115,7 +130,8 @@ local PAGES = {
         { key = "coin", title = "Coin", width = 70, sort = "coin" },
         { key = "net", title = "Net", width = 74, sort = "net" },
         { key = "rep", title = "Rep", width = 40, sort = "rep" },
-        { key = "each", title = "Each", width = 84, sort = "each" },
+        { key = "each", title = "Cost per rep*", width = 120, sort = "each", warn = true,
+          tip = 'Less = better. Based on price of favor from lowest "Per favor" entry in Crates tab highlighted in green which can be ignored via the checkbox next to it.' },
     },
 }
 
@@ -128,8 +144,8 @@ end
 local WIDTH = math.max(PageWidth("crates"), PageWidth("writs"), PageWidth("receipts"))
 local SCROLL_W = 28
 
-local function Money(copper)
-    return ns.Coins(copper)
+local function Money(copper, asProfit)
+    return ns.Coins(copper, nil, asProfit)
 end
 
 local function CountText(n)
@@ -190,6 +206,7 @@ local function SyncFilterHint(frame)
     frame.filterHint:SetShown(empty)
 end
 
+-- Lowest Cost per rep / Per favor (less = better on every sheet tab).
 local function BestEach(rows)
     local best
     for _, row in ipairs(rows) do
@@ -203,11 +220,24 @@ local function MarkBest(text, on)
     return text
 end
 
-local function TipParts(fromItem)
-    if not fromItem then return true, true, true end
-    local db = ns.db
-    return db.tipReward, db.tipPrices, db.tipMath
+-- Maths when tipMath (Always show the maths) is on, or while Shift is held.
+-- Shift-click row handlers stay separate (OnClick); hover only reads IsShiftKeyDown.
+local function WantMaths()
+    return (ns.db and ns.db.tipMath) or IsShiftKeyDown()
 end
+
+local function TipParts(fromItem)
+    local maths = WantMaths()
+    local db = ns.db
+    if not fromItem then
+        -- Sheet rows always show prices; Net reward follows Show net reward; maths gated.
+        return (db and db.tipReward) and true or false, true, maths
+    end
+    return db.tipReward, db.tipPrices, maths
+end
+
+-- Live Shift toggle: hovered sheet row (Writs/Crates/Receipts), if any.
+local tipRow
 
 local function AddCrateTip(tip, row, fromItem)
     local reward, prices, maths = TipParts(fromItem)
@@ -217,8 +247,11 @@ local function AddCrateTip(tip, row, fromItem)
         tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
     end
     if reward then
-        tip:AddDoubleLine("Reward", format("%s Favor + %s", row.favor or UNKNOWN, row.coin and ns.Coins(row.coin) or UNKNOWN),
-            1, 0.82, 0, 1, 1, 1)
+        -- Profit = coin − (empty + fill) = −row.net (tab Net is cost-signed).
+        local profit = row.net ~= nil and -row.net or nil
+        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit), 1, 0.82, 0, 1, 1, 1)
+        -- Same figure as the Crates Per favor column (gated by tipReward).
+        tip:AddDoubleLine("Per favor", (row.net and not row.favor) and UNKNOWN or Money(row.each), 1, 0.82, 0, 1, 1, 1)
     end
     if prices then
         tip:AddDoubleLine("Empty crate", ns.Coins(row.empty), 1, 0.82, 0, 1, 1, 1)
@@ -229,8 +262,9 @@ local function AddCrateTip(tip, row, fromItem)
             local g = (i == 1 and choice.cost) and 0.2 or 0.8
             tip:AddDoubleLine(left, right, g, 1, g, 1, 1, 1)
         end
-        if row.net and not maths then
-            tip:AddDoubleLine("Each Favor", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
+        -- Avoid a second Per favor when tipReward already printed it.
+        if row.net and not maths and not reward then
+            tip:AddDoubleLine("Per favor", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
         end
     end
     if maths and row.net then
@@ -241,10 +275,10 @@ local function AddCrateTip(tip, row, fromItem)
         tip:AddDoubleLine("- Coin at hand-in", row.coin and ns.Coins(row.coin) or UNKNOWN, 0.8, 0.8, 0.8, 1, 1, 1)
         tip:AddDoubleLine("= Net", ns.Coins(row.net), 1, 0.82, 0, 1, 1, 1)
         tip:AddDoubleLine("/ Favor", row.favor or UNKNOWN, 0.8, 0.8, 0.8, 1, 1, 1)
-        tip:AddDoubleLine("= Each", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("= Per favor", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
     end
     if (prices or maths) and row.best and not row.empty then
-        tip:AddLine("No auction price for the empty crate, so Each stays blank.", 1, 0.45, 0.35, true)
+        tip:AddLine("No auction price for the empty crate, so Per favor stays blank.", 1, 0.45, 0.35, true)
     end
 end
 
@@ -256,8 +290,10 @@ local function AddWritTip(tip, row, fromItem)
         tip:AddLine(" ")
         tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
     end
+    -- Money = Writs Net profit (coin − writ − materials). Signed Coins(..., asProfit).
+    -- Show for every writ tip when reward is on (incomplete and completed).
     if reward then
-        tip:AddDoubleLine("Reward", row.rep .. " reputation", 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum), 1, 0.82, 0, 1, 1, 1)
     end
     local writCost = row.writID and ns.Coins(row.writ) or "|cff808080writ not found yet|r"
     local itemCost = row.materials and ns.Coins(row.materials) or "|cff808080no price|r"
@@ -265,16 +301,21 @@ local function AddWritTip(tip, row, fromItem)
         tip:AddDoubleLine(order.trade, order.rank, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
         tip:AddDoubleLine("Writ", writCost, 1, 0.82, 0, 1, 1, 1)
         tip:AddDoubleLine(format("%dx %s", order.count, order.label), itemCost, 1, 0.82, 0, 1, 1, 1)
-        if not maths then tip:AddDoubleLine("Each reputation", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1) end
+        if not maths then tip:AddDoubleLine("Cost per rep", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1) end
     end
     if maths then
         tip:AddLine(" ")
         tip:AddLine("Maths", 1, 0.82, 0)
-        tip:AddDoubleLine("  Writ", writCost, 0.8, 0.8, 0.8, 1, 1, 1)
-        tip:AddDoubleLine(format("+ %dx %s", order.count, order.label), itemCost, 0.8, 0.8, 0.8, 1, 1, 1)
-        tip:AddDoubleLine("= Sum", ns.Coins(row.sum), 1, 0.82, 0, 1, 1, 1)
+        if row.coin and row.coin > 0 then
+            tip:AddDoubleLine("  Coin at hand-in", ns.Coins(row.coin), 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+        -- Expense amounts carry an explicit minus so the profit breakdown is obvious.
+        tip:AddDoubleLine("- Writ", row.writ and ns.Coins(-row.writ) or writCost, 0.8, 0.8, 0.8, 1, 1, 1)
+        tip:AddDoubleLine(format("- %dx %s", order.count, order.label),
+            row.materials and ns.Coins(-row.materials) or itemCost, 0.8, 0.8, 0.8, 1, 1, 1)
+        tip:AddDoubleLine("= Net profit", ns.Coins(row.sum, nil, true), 1, 0.82, 0, 1, 1, 1)
         tip:AddDoubleLine("/ Reputation", row.rep, 0.8, 0.8, 0.8, 1, 1, 1)
-        tip:AddDoubleLine("= Each", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("= Cost per rep (= −Net profit / rep)", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
     end
     if prices and (row.writs > 0 or row.items > 0) then
         tip:AddLine(format("In bags: %d writ, %d %s", row.writs, row.items, order.label), 0.6, 0.8, 1)
@@ -289,12 +330,17 @@ local function AddReceiptTip(tip, row, fromItem)
         tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
     end
     if reward then
-        tip:AddDoubleLine("Reward", format("%d reputation + %s", row.rep, ns.Coins(row.coin)), 1, 0.82, 0, 1, 1, 1)
+        -- Profit = coin − (empty + receipt) = −row.net (tab Net is cost-signed).
+        local profit = row.net ~= nil and -row.net or nil
+        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", profit), 1, 0.82, 0, 1, 1, 1)
+        -- Same figure as the Receipts Cost per rep* column (gated by tipReward).
+        tip:AddDoubleLine("Per rep", Money(row.each), 1, 0.82, 0, 1, 1, 1)
     end
     if prices then
         tip:AddDoubleLine("Empty crate", ns.Coins(row.empty), 1, 0.82, 0, 1, 1, 1)
         tip:AddDoubleLine(format("Receipt (%d Favor)", ns.RECEIPT_FAVOR), ns.Coins(row.receipt), 1, 0.82, 0, 1, 1, 1)
-        if not maths then tip:AddDoubleLine("Each reputation", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1) end
+        -- Avoid a second per-rep line when tipReward already printed Per rep.
+        if not maths and not reward then tip:AddDoubleLine("Cost per rep", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1) end
     end
     if maths and row.net then
         tip:AddLine(" ")
@@ -303,7 +349,7 @@ local function AddReceiptTip(tip, row, fromItem)
         tip:AddDoubleLine("+ Receipt", ns.Coins(row.receipt), 0.8, 0.8, 0.8, 1, 1, 1)
         tip:AddDoubleLine("- Coin at hand-in", ns.Coins(row.coin), 0.8, 0.8, 0.8, 1, 1, 1)
         tip:AddDoubleLine("= Net", ns.Coins(row.net), 1, 0.82, 0, 1, 1, 1)
-        tip:AddDoubleLine("= Each", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("= Cost per rep", ns.Coins(row.each), 1, 0.82, 0, 1, 1, 1)
     end
     if prices or maths then
         if row.favorFrom then
@@ -316,23 +362,33 @@ end
 
 local function OnItemTip(tip, itemID, itemName)
     local db = ns.db
-    if not (db and (db.tipReward or db.tipPrices or db.tipMath)) then return end
-    if itemID == ns.RECEIPT_ITEM or itemName == ns.RECEIPT_LABEL then
-        local rows, _, favorEach, favorFrom = ns.ReceiptRows()
-        local best
-        for _, row in ipairs(rows) do
-            if row.each and (not best or row.each < best.each) then best = row end
-        end
-        AddReceiptTip(tip, best or ns.ScoreReceipt(nil, favorEach, favorFrom), true)
-        return
-    end
-    local crate = (itemID and ns.crateByID[itemID]) or (itemName and ns.crateByName[itemName])
-    if crate then
-        AddCrateTip(tip, ns.ScoreCrate(crate), true)
-        return
-    end
+    itemID = tonumber(itemID)
     local order = (itemID and ns.writByItemID[itemID]) or (itemName and ns.writByTitle[itemName])
-    if order then AddWritTip(tip, ns.ScoreWrit(order), true) end
+    -- Required-for lines are for materials only — never on a Craftsman's Writ tip
+    -- (would print the writ/quest title again beside the item's own name).
+    if itemID and not order and ns.AddRequiredWritTip then
+        ns.AddRequiredWritTip(tip, itemID)
+    end
+
+    if db and (db.tipReward or db.tipPrices or db.tipMath or IsShiftKeyDown()) then
+        if itemID == ns.RECEIPT_ITEM or itemName == ns.RECEIPT_LABEL then
+            local rows, _, favorEach, favorFrom = ns.ReceiptRows()
+            local best
+            for _, row in ipairs(rows) do
+                if row.each and (not best or row.each < best.each) then best = row end
+            end
+            AddReceiptTip(tip, best or ns.ScoreReceipt(nil, favorEach, favorFrom), true)
+        else
+            local crate = (itemID and ns.crateByID[itemID]) or (itemName and ns.crateByName[itemName])
+            if crate then
+                AddCrateTip(tip, ns.ScoreCrate(crate), true)
+            elseif order then
+                AddWritTip(tip, ns.ScoreWrit(order), true)
+            end
+        end
+    end
+
+    if order and ns.AddWritOwnedTip then ns.AddWritOwnedTip(tip, order) end
 end
 
 function ns.HookItemTips()
@@ -354,6 +410,25 @@ function ns.HookItemTips()
     GameTooltip:HookScript("OnTooltipSetItem", hook)
     if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
 end
+
+-- Rebuild open tip when Shift is pressed/released so maths appears/disappears live.
+-- Sheet rows: ShowRowTip again. Item tips: SetHyperlink to re-run the post-call.
+local modTip = CreateFrame("Frame")
+modTip:RegisterEvent("MODIFIER_STATE_CHANGED")
+modTip:SetScript("OnEvent", function(_, _, key)
+    if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
+    if tipRow and tipRow:IsShown() and tipRow:IsMouseOver() and tipRow.record then
+        ShowRowTip(tipRow)
+        return
+    end
+    if not GameTooltip:IsShown() then return end
+    local getItem = GameTooltip.GetItem
+    if not getItem then return end
+    local name, link = getItem(GameTooltip)
+    if link and GameTooltip.SetHyperlink then
+        GameTooltip:SetHyperlink(link)
+    end
+end)
 
 -- Shift = writ/crate (or plan line). Ctrl = materials / cheapest fill / receipt stamp.
 local function RowLinkTarget(page, record, ctrl)
@@ -382,6 +457,7 @@ end
 local function ShowRowTip(row)
     local record = row.record
     if not record then return end
+    tipRow = row
     local page = ns.db.page
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     if page == "writs" then
@@ -389,13 +465,23 @@ local function ShowRowTip(row)
         AddWritTip(GameTooltip, record, false)
         local status = ns.WritStatus(record.order)
         if status == "done" then
-            GameTooltip:AddLine("Turned in today (until the daily reset)", 0.376, 0.753, 0.439)
+            local c = ns.WRIT_TINT and ns.WRIT_TINT.green
+            if c then
+                GameTooltip:AddLine("Completed", c[1], c[2], c[3])
+            else
+                GameTooltip:AddLine("Completed", 0.30, 0.95, 0.45)
+            end
         elseif status == "ready" then
-            GameTooltip:AddLine("Ready to hand in", 0.910, 0.816, 0.282)
-        elseif status == "short" then
-            GameTooltip:AddLine("In the quest log, short the item", 0.85, 0.25, 0.25)
+            local c = ns.WRIT_TINT and ns.WRIT_TINT.yellow
+            if c then
+                GameTooltip:AddLine("Ready to hand in", c[1], c[2], c[3])
+            else
+                GameTooltip:AddLine("Ready to hand in", 1.00, 0.92, 0.18)
+            end
         end
-        GameTooltip:AddLine("Alt-click: mark turned in today, or undo", 0.7, 0.7, 0.7)
+        if ns.AddWritOwnedTip and status ~= "done" then
+            ns.AddWritOwnedTip(GameTooltip, record.order)
+        end
         if ns.PriceBook and ns.PriceBook() == "TSM" then
             GameTooltip:AddLine("Shift-click: Search TSM for writ + materials, or link writ in chat", 0.7, 0.7, 0.7)
             GameTooltip:AddLine("Ctrl-click: Link materials in chat", 0.7, 0.7, 0.7)
@@ -447,6 +533,30 @@ local function MakeCheck(parent, label, x, y, apply)
     return box
 end
 
+-- Circular radios for mutually exclusive Options choices (same as High value writs modes).
+local function MakeRadioLabeled(parent, label, x, y, apply)
+    local box
+    local ok = pcall(function()
+        box = CreateFrame("CheckButton", nil, parent, "UIRadioButtonTemplate")
+    end)
+    if not (ok and box) then
+        box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    end
+    box:SetSize(16, 16)
+    box:SetPoint("TOPLEFT", x, y)
+    local text = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("LEFT", box, "RIGHT", 2, 0)
+    text:SetText(label)
+    ns.UseQuestFont(text, 12)
+    box.label = text
+    box:SetScript("OnClick", function(self)
+        apply(self:GetChecked() and true or false)
+        ns.Refresh()
+        ns.SyncOptions()
+    end)
+    return box
+end
+
 -- Options sits on UIParent, like ForeverCore's settings page. It is not a child of the
 -- window the slider scales, so a click does not move the thumb out from under the cursor.
 local function PlaceOptions(panel)
@@ -462,7 +572,9 @@ end
 
 local function CreateOptions()
     local panel = CreateFrame("Frame", "CrateClerkOptions", UIParent, "BasicFrameTemplateWithInset")
-    panel:SetSize(300, 400)
+    -- Categories stacked top-to-bottom with thin horizontal dividers between them.
+    local INNER_W = 312
+    panel:SetSize(340, 700)
     panel:SetFrameStrata("HIGH")
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
@@ -474,31 +586,73 @@ local function CreateOptions()
     end
     ns.PaintBorder(panel)
 
-    local function Heading(text, y)
+    local y = -36
+    local function Heading(text, hint)
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         font:SetPoint("TOPLEFT", 14, y)
         font:SetText(text)
         ns.UseQuestFont(font, 13)
+        local rowH = 18
+        if hint then
+            local grey = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            grey:SetPoint("TOPLEFT", font, "TOPRIGHT", 6, 0)
+            grey:SetText(hint)
+            grey:SetTextColor(0.45, 0.45, 0.50)
+            ns.UseQuestFont(grey, 11)
+            -- Cap width to the panel inset so long hints wrap instead of overlapping.
+            local titleW = font:GetStringWidth() or 0
+            local avail = INNER_W - titleW - 6
+            if avail < 80 then avail = INNER_W end
+            grey:SetWidth(avail)
+            grey:SetWordWrap(true)
+            grey:SetNonSpaceWrap(false)
+            grey:SetJustifyH("LEFT")
+            grey:SetJustifyV("TOP")
+            local hintH = grey:GetStringHeight() or 12
+            if hintH > 14 then rowH = math.ceil(hintH) + 6 end
+        end
+        y = y - rowH
+        return font
     end
 
-    Heading("TSM price", -38)
-    panel.recent = MakeCheck(panel, "Recent value", 12, -50, function() ns.db.priceSource = "dbrecent" end)
-    panel.market = MakeCheck(panel, "Market value", 140, -50, function() ns.db.priceSource = "dbmarket" end)
+    local function AddDivider()
+        y = y - 6
+        local line = panel:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(0.5, 0.5, 0.5, 0.4)
+        line:SetHeight(1)
+        line:SetPoint("TOPLEFT", 14, y)
+        line:SetPoint("TOPRIGHT", -14, y)
+        y = y - 10
+    end
+
+    -- 1) Prices (TSM custom-price strings; default is DBRecent / dbrecent) — exclusive radios
+    Heading("Prices", "TSM · Recent is the default")
+    panel.recent = MakeRadioLabeled(panel, "Recent value", 12, y, function(on)
+        if on then ns.db.priceSource = "dbrecent" end
+    end)
+    panel.market = MakeRadioLabeled(panel, "Market value", 160, y, function(on)
+        if on then ns.db.priceSource = "dbmarket" end
+    end)
+    y = y - 26
     panel.note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.note:SetPoint("TOPLEFT", 16, -76)
-    panel.note:SetWidth(248)
+    panel.note:SetPoint("TOPLEFT", 16, y)
+    panel.note:SetWidth(INNER_W)
     panel.note:SetJustifyH("LEFT")
     ns.UseQuestFont(panel.note, 11)
+    y = y - 28
 
-    Heading("Scale", -108)
+    AddDivider()
+
+    -- 2) Window
+    Heading("Window")
     local slider = CreateFrame("Slider", "CrateClerkScale", panel, "OptionsSliderTemplate")
-    slider:SetPoint("TOPLEFT", 22, -128)
+    slider:SetPoint("TOPLEFT", 22, y - 6)
     slider:SetWidth(230)
     slider:SetMinMaxValues(0.5, 1.5)
     slider:SetValueStep(0.05)
     if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
     if slider.Text then
-        slider.Text:SetText("Window")
+        slider.Text:SetText("Scale")
         ns.UseQuestFont(slider.Text, 11)
     end
     if slider.Low then
@@ -522,19 +676,302 @@ local function CreateOptions()
         ns.ApplyScale()
     end)
     panel.scale = slider
+    y = y - 72
 
-    Heading("Item tooltips", -168)
-    panel.tipReward = MakeCheck(panel, "Show the reward", 12, -186, function(on) ns.db.tipReward = on end)
-    panel.tipPrices = MakeCheck(panel, "Show prices", 140, -186, function(on) ns.db.tipPrices = on end)
-    panel.tipMath = MakeCheck(panel, "Show the maths", 12, -210, function(on) ns.db.tipMath = on end)
-    Heading("Writs", -240)
-    panel.listedOnly = MakeCheck(panel, "Auction-listed writs only", 12, -258, function(on) ns.db.listedOnly = on end)
-    Heading("Reputation", -288)
-    panel.legacyRep = MakeCheck(panel, "Legacy +10% reputation", 12, -306, function(on) ns.db.legacyRep = on end)
-    Heading("Hand-in", -334)
-    panel.autoHandIn = MakeCheck(panel, "Hand in sealed crates and notarized containers (hold Shift to stop)", 12, -352, function(on) ns.db.autoHandIn = on end)
-    panel.autoHandIn.label:SetWidth(300)
+    AddDivider()
+
+    -- 3) Item tooltips
+    Heading("Item tooltips", "(Shift to show maths)")
+    panel.tipReward = MakeCheck(panel, "Show net reward", 12, y, function(on) ns.db.tipReward = on end)
+    panel.tipPrices = MakeCheck(panel, "Show prices", 160, y, function(on) ns.db.tipPrices = on end)
+    y = y - 24
+    panel.tipMath = MakeCheck(panel, "Always show the maths", 12, y, function(on) ns.db.tipMath = on end)
+    y = y - 28
+
+    AddDivider()
+
+    -- 4) Item highlights (writ icons always tint; materials gated below)
+    Heading("Item highlights", "(Refer to Writs tab for legend)")
+    panel.tintBagBank = MakeCheck(panel,
+        "Highlight related items in bags and bank for owned writs",
+        12, y,
+        function(on)
+            ns.db.tintBagBank = on
+            if ns.RefreshItemTints then ns.RefreshItemTints(true) end
+        end)
+    do
+        local lab = panel.tintBagBank.label
+        lab:ClearAllPoints()
+        lab:SetPoint("TOPLEFT", panel.tintBagBank, "TOPRIGHT", 2, -2)
+        lab:SetWidth(INNER_W - 16)
+        lab:SetWordWrap(true)
+        lab:SetNonSpaceWrap(false)
+        lab:SetJustifyH("LEFT")
+        lab:SetJustifyV("TOP")
+    end
+    y = y - 40
+    panel.tipAnyIncompleteWrit = MakeCheck(panel,
+        "Include items required for unowned incomplete writs",
+        12, y,
+        function(on)
+            ns.db.tipAnyIncompleteWrit = on
+            if ns.RefreshItemTints then ns.RefreshItemTints(true) end
+        end)
+    do
+        local lab = panel.tipAnyIncompleteWrit.label
+        lab:ClearAllPoints()
+        lab:SetPoint("TOPLEFT", panel.tipAnyIncompleteWrit, "TOPRIGHT", 2, -2)
+        lab:SetWidth(INNER_W - 16)
+        lab:SetWordWrap(true)
+        lab:SetNonSpaceWrap(false)
+        lab:SetJustifyH("LEFT")
+        lab:SetJustifyV("TOP")
+    end
+    y = y - 40
+    panel.highlightCompletedWrits = MakeCheck(panel,
+        "Highlight items for completed writs",
+        12, y,
+        function(on)
+            ns.db.highlightCompletedWrits = on
+            if ns.RefreshItemTints then ns.RefreshItemTints(true) end
+        end)
+    panel.highlightCompletedWrits.label:SetWidth(INNER_W - 16)
+    panel.highlightCompletedWrits.label:SetJustifyH("LEFT")
+    y = y - 28
+
+    AddDivider()
+
+    -- 5) High value writs sparkly highlight (Tips.lua reads the same SV keys)
+    Heading("High value writs sparkly highlight")
+    local GREY_OFF = { 0.62, 0.60, 0.55 }
+
+    local function TinyNum(parent)
+        local edit = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        edit:SetSize(28, 18)
+        edit:SetAutoFocus(false)
+        edit:SetNumeric(true)
+        edit:SetMaxLetters(2)
+        edit:SetJustifyH("CENTER")
+        edit:SetTextInsets(3, 3, 0, 0)
+        return edit
+    end
+
+    local function MakeRadio(parent, x, yy)
+        local box
+        local ok = pcall(function()
+            box = CreateFrame("CheckButton", nil, parent, "UIRadioButtonTemplate")
+        end)
+        if not (ok and box) then
+            box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+        end
+        box:SetSize(16, 16)
+        box:SetPoint("TOPLEFT", x, yy)
+        return box
+    end
+
+    local function ClampInt(n, lo, hi, fallback)
+        n = tonumber(n)
+        if not n then return fallback end
+        n = math.floor(n + 0.5)
+        if n < lo then return lo end
+        if n > hi then return hi end
+        return n
+    end
+
+    local function TintRefresh()
+        if ns.RefreshItemTints then ns.RefreshItemTints(true) end
+    end
+
+    local function SyncSparkleControls()
+        local db = ns.db
+        if not db then return end
+        local on = db.sparkleEnabled and true or false
+        local mode = db.sparkleMode == "net" and "net" or "top"
+        local function setEdit(edit, enabled)
+            if enabled then
+                edit:Enable()
+                edit:SetTextColor(1, 1, 1)
+            else
+                edit:Disable()
+                edit:SetTextColor(GREY_OFF[1], GREY_OFF[2], GREY_OFF[3])
+            end
+        end
+        local function setLabel(fs, enabled)
+            if enabled then
+                fs:SetTextColor(1, 1, 1)
+            else
+                fs:SetTextColor(GREY_OFF[1], GREY_OFF[2], GREY_OFF[3])
+            end
+        end
+        if panel.sparkleModeTop then
+            if on then panel.sparkleModeTop:Enable() else panel.sparkleModeTop:Disable() end
+            panel.sparkleModeTop:SetChecked(mode == "top")
+        end
+        if panel.sparkleModeNet then
+            if on then panel.sparkleModeNet:Enable() else panel.sparkleModeNet:Disable() end
+            panel.sparkleModeNet:SetChecked(mode == "net")
+        end
+        setEdit(panel.sparkleTopPct, on and mode == "top")
+        setEdit(panel.sparkleNetMoney, on and mode == "net")
+        if panel.sparkleTopPrefix then setLabel(panel.sparkleTopPrefix, on and mode == "top") end
+        if panel.sparkleTopSuffix then setLabel(panel.sparkleTopSuffix, on and mode == "top") end
+        if panel.sparkleNetPrefix then setLabel(panel.sparkleNetPrefix, on and mode == "net") end
+    end
+    panel.SyncSparkleControls = SyncSparkleControls
+
+    panel.sparkleEnabled = MakeCheck(panel, "Enabled", 12, y, function(on)
+        ns.db.sparkleEnabled = on and true or false
+        SyncSparkleControls()
+        TintRefresh()
+    end)
+    panel.sparkleEnabled.label:SetWidth(INNER_W - 16)
+    panel.sparkleEnabled.label:SetJustifyH("LEFT")
+    y = y - 28
+
+    -- Mode: Top N% median
+    panel.sparkleModeTop = MakeRadio(panel, 16, y - 2)
+    panel.sparkleTopPrefix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.sparkleTopPrefix:SetPoint("LEFT", panel.sparkleModeTop, "RIGHT", 4, 0)
+    panel.sparkleTopPrefix:SetText("Top")
+    ns.UseQuestFont(panel.sparkleTopPrefix, 12)
+    panel.sparkleTopPct = TinyNum(panel)
+    panel.sparkleTopPct:SetPoint("LEFT", panel.sparkleTopPrefix, "RIGHT", 4, 0)
+    panel.sparkleTopSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.sparkleTopSuffix:SetPoint("LEFT", panel.sparkleTopPct, "RIGHT", 2, 0)
+    panel.sparkleTopSuffix:SetWidth(INNER_W - 120)
+    panel.sparkleTopSuffix:SetJustifyH("LEFT")
+    panel.sparkleTopSuffix:SetWordWrap(true)
+    panel.sparkleTopSuffix:SetText("% median value among incomplete writs")
+    ns.UseQuestFont(panel.sparkleTopSuffix, 12)
+    panel.sparkleModeTop:SetScript("OnClick", function()
+        ns.db.sparkleMode = "top"
+        SyncSparkleControls()
+        TintRefresh()
+        ns.Refresh()
+    end)
+    local function CommitTopPct()
+        local n = ClampInt(panel.sparkleTopPct:GetText(), 1, 99, ns.db.sparkleTopPct or 25)
+        ns.db.sparkleTopPct = n
+        panel.sparkleTopPct:SetText(tostring(n))
+        TintRefresh()
+    end
+    panel.sparkleTopPct:SetScript("OnEnterPressed", function(self)
+        CommitTopPct()
+        self:ClearFocus()
+    end)
+    panel.sparkleTopPct:SetScript("OnEditFocusLost", CommitTopPct)
+    panel.sparkleTopPct:SetScript("OnTextChanged", function(self, user)
+        if not user or self.quiet then return end
+        local raw = self:GetText() or ""
+        local digits = raw:gsub("%D", "")
+        if digits ~= raw then
+            self.quiet = true
+            self:SetText(digits)
+            self.quiet = false
+        end
+    end)
+    y = y - 28
+
+    -- Mode: net profit threshold (shared money parser: 5g, 5g 30s, 30s, …)
+    panel.sparkleModeNet = MakeRadio(panel, 16, y - 2)
+    panel.sparkleNetPrefix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.sparkleNetPrefix:SetPoint("LEFT", panel.sparkleModeNet, "RIGHT", 4, 0)
+    panel.sparkleNetPrefix:SetText("With net profit of >=")
+    ns.UseQuestFont(panel.sparkleNetPrefix, 12)
+    panel.sparkleNetMoney = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    panel.sparkleNetMoney:SetSize(88, 18)
+    panel.sparkleNetMoney:SetAutoFocus(false)
+    panel.sparkleNetMoney:SetMaxLetters(24)
+    panel.sparkleNetMoney:SetJustifyH("LEFT")
+    panel.sparkleNetMoney:SetTextInsets(4, 4, 0, 0)
+    panel.sparkleNetMoney:SetPoint("LEFT", panel.sparkleNetPrefix, "RIGHT", 4, 0)
+    panel.sparkleModeNet:SetScript("OnClick", function()
+        ns.db.sparkleMode = "net"
+        SyncSparkleControls()
+        TintRefresh()
+        ns.Refresh()
+    end)
+    local function CommitNetMoney()
+        local raw = (panel.sparkleNetMoney:GetText() or ""):match("^%s*(.-)%s*$") or ""
+        local copper
+        if raw == "" then
+            copper = 3000
+        else
+            copper = ns.ParseMoney and ns.ParseMoney(raw)
+        end
+        if copper == nil then
+            copper = tonumber(ns.db.sparkleNetCopper) or 3000
+        end
+        if copper < 0 then copper = 0 end
+        ns.db.sparkleNetCopper = copper
+        -- Keep legacy keys roughly in sync for older tips/docs readers.
+        ns.db.sparkleNetGold = math.floor(copper / 10000)
+        ns.db.sparkleNetSilver = math.floor((copper % 10000) / 100)
+        panel.sparkleNetMoney.quiet = true
+        panel.sparkleNetMoney:SetText(ns.FormatMoneyInput and ns.FormatMoneyInput(copper) or tostring(copper))
+        panel.sparkleNetMoney.quiet = false
+        TintRefresh()
+    end
+    panel.sparkleNetMoney:SetScript("OnEnterPressed", function(self)
+        CommitNetMoney()
+        self:ClearFocus()
+    end)
+    panel.sparkleNetMoney:SetScript("OnEditFocusLost", CommitNetMoney)
+    y = y - 32
+
+    AddDivider()
+
+    -- 6) Gameplay
+    Heading("Gameplay")
+    panel.diplomatLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.diplomatLabel:SetPoint("TOPLEFT", 16, y - 2)
+    panel.diplomatLabel:SetText("Diplomat legacy talent rank")
+    ns.UseQuestFont(panel.diplomatLabel, 12)
+    panel.diplomatRank = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    panel.diplomatRank:SetSize(18, 18)
+    panel.diplomatRank:SetAutoFocus(false)
+    panel.diplomatRank:SetNumeric(true)
+    panel.diplomatRank:SetMaxLetters(1)
+    panel.diplomatRank:SetJustifyH("CENTER")
+    panel.diplomatRank:SetTextInsets(2, 2, 0, 0)
+    panel.diplomatRank:SetPoint("LEFT", panel.diplomatLabel, "RIGHT", 6, 0)
+    local function CommitDiplomatRank()
+        local raw = panel.diplomatRank:GetText() or ""
+        local n = tonumber(raw)
+        if n == nil or n < 0 or n > 5 or raw:match("%D") then
+            n = ns.DiplomatRank and ns.DiplomatRank() or 0
+        end
+        n = math.floor(n + 0.5)
+        if n < 0 then n = 0 end
+        if n > 5 then n = 5 end
+        if ns.SetDiplomatRank then ns.SetDiplomatRank(n) end
+        panel.diplomatRank.quiet = true
+        panel.diplomatRank:SetText(tostring(n))
+        panel.diplomatRank.quiet = false
+        ns.Refresh()
+    end
+    panel.diplomatRank:SetScript("OnEnterPressed", function(self)
+        CommitDiplomatRank()
+        self:ClearFocus()
+    end)
+    panel.diplomatRank:SetScript("OnEditFocusLost", CommitDiplomatRank)
+    panel.diplomatRank:SetScript("OnTextChanged", function(self, user)
+        if not user or self.quiet then return end
+        local raw = self:GetText() or ""
+        local digit = raw:match("^[0-5]") or ""
+        if digit ~= raw then
+            self.quiet = true
+            self:SetText(digit)
+            self.quiet = false
+        end
+    end)
+    y = y - 24
+    panel.listedOnly = MakeCheck(panel, "Auction-listed writs only", 12, y, function(on) ns.db.listedOnly = on end)
+    y = y - 24
+    panel.autoHandIn = MakeCheck(panel, "Hand in sealed crates and notarized containers (hold Shift to stop)", 12, y, function(on) ns.db.autoHandIn = on end)
+    panel.autoHandIn.label:SetWidth(INNER_W - 16)
     panel.autoHandIn.label:SetJustifyH("LEFT")
+
     panel:SetScript("OnShow", function(self)
         self:SetFrameStrata("HIGH")
         if ns.frame then self:SetFrameLevel(ns.frame:GetFrameLevel() + 5) end
@@ -584,8 +1021,50 @@ function ns.SyncOptions()
     panel.tipReward:SetChecked(db.tipReward)
     panel.tipPrices:SetChecked(db.tipPrices)
     panel.tipMath:SetChecked(db.tipMath)
+    if panel.tintBagBank then
+        panel.tintBagBank:SetChecked(db.tintBagBank ~= false)
+    end
+    if panel.tipAnyIncompleteWrit then
+        panel.tipAnyIncompleteWrit:SetChecked(db.tipAnyIncompleteWrit and true or false)
+    end
+    if panel.highlightCompletedWrits then
+        panel.highlightCompletedWrits:SetChecked(db.highlightCompletedWrits and true or false)
+    end
+    if panel.sparkleEnabled then
+        panel.sparkleEnabled:SetChecked(db.sparkleEnabled and true or false)
+        if db.sparkleMode ~= "top" and db.sparkleMode ~= "net" then
+            db.sparkleMode = "top"
+        end
+        db.sparkleTopPct = tonumber(db.sparkleTopPct) or 25
+        if db.sparkleTopPct < 1 then db.sparkleTopPct = 1 end
+        if db.sparkleTopPct > 99 then db.sparkleTopPct = 99 end
+        db.sparkleNetCopper = tonumber(db.sparkleNetCopper)
+        if not db.sparkleNetCopper then
+            local gold = tonumber(db.sparkleNetGold) or 0
+            local silver = tonumber(db.sparkleNetSilver) or 30
+            db.sparkleNetCopper = gold * 10000 + silver * 100
+        end
+        if db.sparkleNetCopper < 0 then db.sparkleNetCopper = 0 end
+        if panel.sparkleTopPct then
+            panel.sparkleTopPct.quiet = true
+            panel.sparkleTopPct:SetText(tostring(db.sparkleTopPct))
+            panel.sparkleTopPct.quiet = false
+        end
+        if panel.sparkleNetMoney then
+            panel.sparkleNetMoney.quiet = true
+            panel.sparkleNetMoney:SetText(ns.FormatMoneyInput and ns.FormatMoneyInput(db.sparkleNetCopper) or "")
+            panel.sparkleNetMoney.quiet = false
+        end
+        if panel.SyncSparkleControls then panel.SyncSparkleControls() end
+    end
     panel.listedOnly:SetChecked(db.listedOnly)
-    panel.legacyRep:SetChecked(db.legacyRep)
+    if panel.diplomatRank then
+        if ns.EnsureDiplomatRankSeeded then ns.EnsureDiplomatRankSeeded() end
+        local rank = ns.DiplomatRank and ns.DiplomatRank() or 0
+        panel.diplomatRank.quiet = true
+        panel.diplomatRank:SetText(tostring(rank))
+        panel.diplomatRank.quiet = false
+    end
     panel.autoHandIn:SetChecked(db.autoHandIn)
 end
 
@@ -602,7 +1081,8 @@ local function EnsureRow(index)
     -- Soft alternate rows; kept under status tint so writ colors stay visible.
     stripe:SetColorTexture(0.12, 0.12, 0.14, (index % 2 == 0) and 0.45 or 0)
     row.stripe = stripe
-    local tint = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+    -- ARTWORK above stripe BACKGROUND so status wash stays visible on writ rows.
+    local tint = row:CreateTexture(nil, "ARTWORK", nil, 0)
     tint:SetAllPoints()
     tint:Hide()
     row.tint = tint
@@ -633,19 +1113,15 @@ local function EnsureRow(index)
         row.cells[i] = font
     end
     row:SetScript("OnEnter", function(self) ShowRowTip(self) end)
-    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row:SetScript("OnLeave", function(self)
+        if tipRow == self then tipRow = nil end
+        GameTooltip:Hide()
+    end)
     row:RegisterForClicks("LeftButtonUp")
     row:SetScript("OnClick", function(self)
         local record = self.record
         if not record then return end
         local page = ns.db.page
-
-        -- Alt stays writs-only for daily mark; do not mix with link modifiers.
-        if page == "writs" and IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
-            ns.MarkWrit(record.order, not ns.WritDone(record.order))
-            ns.Refresh()
-            return
-        end
 
         if IsControlKeyDown() and not IsShiftKeyDown() and not IsAltKeyDown() then
             local id, name = RowLinkTarget(page, record, true)
@@ -728,7 +1204,7 @@ local function PaintWrit(row, cols, record, best)
     Cell(row, cols, "items"):SetText(CountText(record.items))
     Cell(row, cols, "writ"):SetText(Money(record.writ))
     Cell(row, cols, "materials"):SetText(Money(record.materials))
-    Cell(row, cols, "sum"):SetText(Money(record.sum))
+    Cell(row, cols, "sum"):SetText(Money(record.sum, true))
     Cell(row, cols, "rep"):SetText(record.rep or DIM)
     Cell(row, cols, "each"):SetText(Money(record.each))
 end
@@ -751,6 +1227,22 @@ local function ShowWarning(text)
     grid.scroll:SetShown(text == nil)
 end
 
+-- Shared header buttons are reused across tabs (Crates/Receipts both use slot 10
+-- for the cost column). Always force gold unless col.warn — tip alone must not
+-- drive color, and leftover orange from Cost per rep* must not stick on Per favor.
+local HEADER_GOLD = { 1, 0.82, 0 }
+local HEADER_WARN = { 1, 0.5, 0 } -- |cffff8000
+
+local function PaintHeaderLabel(label, title, warn, justify)
+    if not label then return end
+    -- Font first (UseQuestFont also paints cream), then text, then final color.
+    ns.UseQuestFont(label, 12)
+    label:SetJustifyH(justify or "RIGHT")
+    label:SetText(title or "")
+    local c = warn and HEADER_WARN or HEADER_GOLD
+    label:SetTextColor(c[1], c[2], c[3])
+end
+
 local function LayoutHeaders(page)
     local cols = PAGES[page]
     local sortKey = ns.db.sort[page]
@@ -765,14 +1257,22 @@ local function LayoutHeaders(page)
         if col.sort and col.sort == sortKey then
             title = title .. (ns.SortRising(page) and " ^" or " v")
         end
-        header.label:SetText(title)
-        header.label:SetJustifyH(col.justify or "RIGHT")
-        ns.UseQuestFont(header.label, 12)
-        header.label:SetTextColor(1, 0.82, 0)
+        local warn = col.warn and true or false
+        -- Color after font+text every layout (tab switch / sort / refresh).
+        PaintHeaderLabel(header.label, title, warn, col.justify or "RIGHT")
         header.sortKey = col.sort
+        header.tip = col.tip
+        header.warn = warn
         x = x + col.width
     end
-    for i = #cols + 1, #grid.headers do grid.headers[i]:Hide() end
+    for i = #cols + 1, #grid.headers do
+        local header = grid.headers[i]
+        header:Hide()
+        header.tip = nil
+        header.warn = false
+        -- Reset so a later Show cannot inherit Cost per rep* orange.
+        PaintHeaderLabel(header.label, "", false, "RIGHT")
+    end
 end
 
 local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
@@ -814,13 +1314,29 @@ local function PaintTabs(frame)
     end
 end
 
+function ns.UpdateHiredWarn()
+    local frame = ns.frame
+    local warn = frame and frame.hiredWarn
+    if not warn then return end
+    -- Never on Plan and buy; sheet tabs only (Crates / Writs / Receipts).
+    local page = ns.db and ns.db.page
+    if page == "plan" then
+        warn:Hide()
+        return
+    end
+    local show = ns.TradeQuestWarningNeeded and ns.TradeQuestWarningNeeded()
+    warn:SetShown(show and true or false)
+end
+
 function ns.Refresh()
     local frame = ns.frame
     if not (frame and frame:IsShown() and ns.db) then return end
     if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
+    if ns.UpdateHiredWarn then ns.UpdateHiredWarn() end
     local page = ns.db.page or "crates"
     if page ~= "plan" and not PAGES[page] then page = "crates" end
     ns.db.page = page
+    if page ~= "plan" and ns.EnsureDefaultSort then ns.EnsureDefaultSort(page) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, PAGE_INDEX[page] or 1) end
 
     local onPlan = page == "plan"
@@ -851,6 +1367,12 @@ function ns.Refresh()
         frame.filterBox:SetShown(not onPlan)
         SyncFilterHint(frame)
     end
+    if frame.showCompleted then
+        frame.showCompleted:SetShown(onWrits and not onPlan)
+        if onWrits then
+            frame.showCompleted:SetChecked(ns.db.showCompletedWrits and true or false)
+        end
+    end
     if onPlan then
         grid:Hide()
         ShowWarning(nil)
@@ -879,7 +1401,17 @@ function ns.Refresh()
     if frame.filterBox then
         frame.filterBox:ClearAllPoints()
         frame.filterBox:SetPoint("TOPLEFT", 16, topY)
+        if frame.showCompleted and onWrits then
+            frame.showCompleted:ClearAllPoints()
+            frame.showCompleted:SetPoint("LEFT", frame.filterBox, "RIGHT", 12, 0)
+        end
         topY = topY - (FILTER_H + 2)
+    end
+    -- Keep the sheet below the HiredWarn when it is showing (right-side content band).
+    local warn = frame.hiredWarn
+    if warn and warn:IsShown() then
+        local warnBottom = -36 - (warn.size or 77) - 4
+        if topY > warnBottom then topY = warnBottom end
     end
     grid:ClearAllPoints()
     grid:SetPoint("TOPLEFT", 16, topY)
@@ -953,10 +1485,10 @@ function ns.Refresh()
             for _, font in ipairs(row.cells) do font:SetAlpha(alpha) end
             if onWrits then
                 PaintWrit(row, cols, record, best)
-                local status = ns.WritStatus(record.order, byTitle)
-                if status then
-                    local color = TINT[status]
-                    row.tint:SetColorTexture(color[1], color[2], color[3], color[4])
+                local kind = WritRowTintKind(record.order, byTitle, record.writs)
+                local r, g, b, a = WritRowTintColor(kind)
+                if r then
+                    row.tint:SetColorTexture(r, g, b, a)
                     row.tint:Show()
                     if row.stripe then row.stripe:Hide() end
                 else
@@ -1059,24 +1591,163 @@ function ns.BuildWindow()
     if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
     ns.PaintBorder(frame)
 
+    -- Trade-post intro quests warning: content band above the table, right side (not the close button).
+    do
+        local HIRED_WARN_SIZE = 77 -- 96 × 0.8, rounded
+        local warn = CreateFrame("Button", "CrateClerkHiredWarn", frame)
+        warn:SetSize(HIRED_WARN_SIZE, HIRED_WARN_SIZE)
+        -- Under upper content edge (~title bar), above the sheet; clear of CloseButton.
+        warn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -36)
+        warn:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+        warn:EnableMouse(true)
+        local tex = warn:CreateTexture(nil, "OVERLAY")
+        tex:SetAllPoints()
+        tex:SetTexture("Interface\\AddOns\\CrateClerk\\media\\HiredWarn")
+        warn.icon = tex
+        warn.size = HIRED_WARN_SIZE
+
+        local function BoldName(name)
+            return "|cffffd200" .. tostring(name) .. "|r"
+        end
+
+        -- First GameTooltip line often uses header font; match it to the body line font.
+        local function MatchFirstLineToBody()
+            local tip = GameTooltip
+            local tipName = tip and tip.GetName and tip:GetName()
+            if not tipName then return end
+            local first = _G[tipName .. "TextLeft1"]
+            local body = _G[tipName .. "TextLeft2"]
+            if not (first and body and body.GetFont) then return end
+            local font, size, flags = body:GetFont()
+            if font then first:SetFont(font, size, flags) end
+        end
+
+        -- Forever AddLine strips |Hitem (leaves the bare name). Re-apply on the FontString after Show.
+        local pendingLinkLine, pendingLinkText
+
+        local function SealedWritChatLink(itemID, label)
+            itemID = tonumber(itemID)
+            if not itemID or not label then return nil end
+            local real = ns.ItemLink and ns.ItemLink(itemID, label)
+            if real and tostring(real):find("|Hitem:", 1, true) then
+                return real
+            end
+            -- Rare (blue). Forever prefers |cnIQx|; keep classic hex as a second fallback flavor.
+            return format("|cnIQ3|Hitem:%d::::::::::::::::::::|h[%s]|h|r", itemID, label)
+        end
+
+        local function ForceTipLineHyperlink(lineIndex, fullText)
+            if not (lineIndex and fullText) then return end
+            local tipName = GameTooltip and GameTooltip.GetName and GameTooltip:GetName()
+            local fs = tipName and _G[tipName .. "TextLeft" .. lineIndex]
+            if not fs then return end
+            fs:SetText(fullText)
+            -- Confirm |Hitem survived (AddLine must not be the final authority for this line).
+            local got = fs.GetText and fs:GetText() or ""
+            if not tostring(got):find("|Hitem:", 1, true) then
+                fs:SetText(fullText)
+            end
+        end
+
+        local function TipHired()
+            GameTooltip:AddLine("Quest " .. BoldName("You're Hired!") .. " is not completed. Visit the trade post carrying the required materials:", 1, 1, 1, true)
+            GameTooltip:AddLine("Objective:", 1, 1, 1)
+            GameTooltip:AddLine("Turn any 3 filled Waylaid Crates.", 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine("Rewards:", 1, 1, 1)
+            local hiredRep = (ns.RepOf and ns.YOURE_HIRED and ns.RepOf(ns.YOURE_HIRED.rep or 3000))
+                or (ns.YOURE_HIRED and ns.YOURE_HIRED.rep) or 3000
+            GameTooltip:AddLine("- " .. (ns.Grouped and ns.Grouped(hiredRep) or hiredRep) .. " reputation", 0.9, 0.9, 0.9)
+            GameTooltip:AddLine("- 25 Merchant's Favor", 0.9, 0.9, 0.9)
+            GameTooltip:AddLine("- Sealed Journeyman Writ", 0.9, 0.9, 0.9)
+        end
+
+        local function TipDeliveries()
+            GameTooltip:AddLine("Quest " .. BoldName("Special Deliveries") .. " is not completed.", 1, 1, 1, true)
+            GameTooltip:AddLine("Objective:", 1, 1, 1)
+            GameTooltip:AddLine("Fulfill 3 Craftsman's Writs.", 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine(BoldName("It's retroactive") .. " - if 3 writs were completed after the December 8/9 change, they will be counted here!", 1, 1, 1, true)
+            GameTooltip:AddLine("Rewards:", 1, 1, 1)
+            local delivRep = (ns.RepOf and ns.SPECIAL_DELIVERIES and ns.RepOf(ns.SPECIAL_DELIVERIES.rep or 4000))
+                or (ns.SPECIAL_DELIVERIES and ns.SPECIAL_DELIVERIES.rep) or 4000
+            GameTooltip:AddLine("- " .. (ns.Grouped and ns.Grouped(delivRep) or delivRep) .. " reputation", 0.9, 0.9, 0.9)
+            GameTooltip:AddLine("- 30 Merchant's Favor", 0.9, 0.9, 0.9)
+            local label = ns.SealedWritTipLabel and select(1, ns.SealedWritTipLabel())
+            if label then
+                local _, rank = ns.BestSealedWritChoice and ns.BestSealedWritChoice()
+                local info = rank and ns.SEALED_WRIT_BY_RANK and ns.SEALED_WRIT_BY_RANK[rank]
+                if not info and ns.SEALED_WRIT_BY_RANK then
+                    for _, row in pairs(ns.SEALED_WRIT_BY_RANK) do
+                        if row.label == label then info = row break end
+                    end
+                end
+                local itemID = info and info.id
+                local link = itemID and SealedWritChatLink(itemID, label)
+                if link then
+                    -- Body grey via |c codes (not AddLine rgb) so the item keeps quality color + brackets.
+                    local painted = "|cffe6e6e6- Choose |r" .. link .. "|cffe6e6e6 for best expected value based on current prices|r"
+                    GameTooltip:AddLine(painted, 1, 1, 1, true)
+                    pendingLinkLine = GameTooltip:NumLines()
+                    pendingLinkText = painted
+                else
+                    GameTooltip:AddLine("- Choose " .. tostring(label) .. " for best expected value based on current prices", 0.9, 0.9, 0.9, true)
+                end
+            else
+                GameTooltip:AddLine("Your choice of a Sealed Journeyman, Expert, or Artisan Writ.", 1, 1, 1, true)
+                GameTooltip:AddLine("Update the prices so the best value choice can be calculated.", 1, 0.25, 0.25, true)
+            end
+        end
+
+        warn:SetScript("OnEnter", function(self)
+            pendingLinkLine, pendingLinkText = nil, nil
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            if GameTooltip.SetHyperlinksEnabled then
+                GameTooltip:SetHyperlinksEnabled(true)
+            end
+            local hiredOpen = ns.YoureHiredDone and not ns.YoureHiredDone()
+            local delivOpen = ns.SpecialDeliveriesDone and not ns.SpecialDeliveriesDone()
+            if hiredOpen then TipHired() end
+            if hiredOpen and delivOpen then GameTooltip:AddLine(" ") end
+            if delivOpen then TipDeliveries() end
+            GameTooltip:Show()
+            MatchFirstLineToBody()
+            -- AddLine strips |Hitem on Forever; FontString:SetText keeps the chat-style link.
+            ForceTipLineHyperlink(pendingLinkLine, pendingLinkText)
+        end)
+        warn:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        warn:Hide()
+        frame.hiredWarn = warn
+    end
+
     frame.legend = CreateFrame("Frame", nil, frame)
     frame.legend:SetHeight(16)
     frame.legend:SetPoint("TOPLEFT", 16, -36)
     frame.legend:SetPoint("TOPRIGHT", -16, -36)
+    -- Colors from ns.WRIT_TINT (Tips.lua); fall back if Tips failed to load.
+    local legendFallback = {
+        green = { 0.30, 0.95, 0.45 },
+        yellow = { 1.00, 0.92, 0.18 },
+        orange = { 1.00, 0.55, 0.08 },
+        red = { 0.95, 0.22, 0.22 },
+    }
     local legend = {
-        { TINT.short, "Item missing" },
-        { TINT.ready, "Ready to hand in" },
-        { TINT.done, "Turned in today" },
+        { "green", "Completed" },
+        { "yellow", "Item in bags" },
+        { "orange", "Item in bank" },
+        { "red", "Item missing" },
     }
     local previous
     for _, entry in ipairs(legend) do
+        local kind, text = entry[1], entry[2]
+        local color = (ns.WRIT_TINT and ns.WRIT_TINT[kind]) or legendFallback[kind]
         local swatch = frame.legend:CreateTexture(nil, "ARTWORK")
         swatch:SetSize(12, 10)
         if previous then swatch:SetPoint("LEFT", previous, "RIGHT", 14, 0) else swatch:SetPoint("LEFT", 0, 0) end
-        swatch:SetColorTexture(entry[1][1], entry[1][2], entry[1][3], 0.9)
+        swatch:SetColorTexture(color[1], color[2], color[3], 0.9)
         local label = frame.legend:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         label:SetPoint("LEFT", swatch, "RIGHT", 4, 0)
-        label:SetText(entry[2])
+        label:SetText(text)
         ns.UseQuestFont(label, 11)
         previous = label
     end
@@ -1112,6 +1783,22 @@ function ns.BuildWindow()
     frame.filterHint = filterHint
     SyncFilterHint(frame)
 
+    -- Writs tab: show completed rows (green). Account-wide setting.
+    local showDone = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    showDone:SetSize(22, 22)
+    local showDoneLabel = showDone:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    showDoneLabel:SetPoint("LEFT", showDone, "RIGHT", 2, 0)
+    showDoneLabel:SetText("Show completed writs")
+    ns.UseQuestFont(showDoneLabel, 11)
+    showDone.label = showDoneLabel
+    showDone:SetScript("OnClick", function(self)
+        if not ns.db then return end
+        ns.db.showCompletedWrits = self:GetChecked() and true or false
+        ns.Refresh()
+    end)
+    showDone:Hide()
+    frame.showCompleted = showDone
+
     grid = CreateFrame("Frame", nil, frame)
     grid:SetPoint("TOPLEFT", 16, -36)
     grid:SetPoint("BOTTOMRIGHT", -10, 52)
@@ -1127,6 +1814,15 @@ function ns.BuildWindow()
             if not self.sortKey then return end
             ns.ChooseSort(ns.db.page, self.sortKey)
             ns.Refresh()
+        end)
+        header:SetScript("OnEnter", function(self)
+            if not self.tip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(self.tip, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        header:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
         end)
         header:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
         grid.headers[i] = header

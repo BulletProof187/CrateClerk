@@ -1,4 +1,4 @@
--- Writ turn-in memory: delivered today, ready to hand in, and quest-id learning.
+-- Writ completion from the game's permanent quest-completed flag (one-time writs).
 -- Internal keys are real writ itemIDs and questIDs; titles are only for learning/UI.
 local ADDON, ns = ...
 
@@ -7,37 +7,7 @@ local format = string.format
 local function CharKey()
     return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "")
 end
-
-local function ResetDelay()
-    local seconds = GetQuestResetTime and GetQuestResetTime()
-    if not seconds or seconds <= 0 then seconds = 86400 end
-    return seconds
-end
-
-function ns.WritDone(order)
-    local key = ns.WritKey(order)
-    if not key then return false end
-    local book = ns.db and ns.db.done and ns.db.done[CharKey()]
-    local untilWhen = book and book[key]
-    return untilWhen ~= nil and untilWhen > time()
-end
-
-function ns.MarkWrit(order, on)
-    local key = ns.WritKey(order)
-    if not key then return end
-    local db = ns.db
-    db.done[CharKey()] = db.done[CharKey()] or {}
-    db.done[CharKey()][key] = on and (time() + ResetDelay()) or nil
-end
-
-function ns.DropExpiredWrits()
-    local now = time()
-    for _, book in pairs(ns.db.done or {}) do
-        for key, untilWhen in pairs(book) do
-            if untilWhen <= now then book[key] = nil end
-        end
-    end
-end
+ns.CharKey = CharKey
 
 local loose, strict
 
@@ -50,6 +20,12 @@ local function Indexes()
         strict[full], strict[tail] = order, order
         loose[full], loose[tail], loose[order.label:lower()] = order, order, order
     end
+end
+
+local function IgnoredTitle(title)
+    if type(title) ~= "string" or title == "" then return false end
+    local bag = ns.IGNORE_QUEST_TITLES
+    return bag and bag[title:lower()] == true
 end
 
 -- learned[questID] = writItemID (number). Legacy string titles are migrated in Boot.
@@ -75,6 +51,17 @@ local function InLog(questID)
     end
     local index = LogIndex(questID)
     return index and index > 0
+end
+ns.WritQuestInLog = InLog
+
+local function QuestFlagged(questID)
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        return C_QuestLog.IsQuestFlaggedCompleted(questID) and true or false
+    end
+    if IsQuestFlaggedCompleted then
+        return IsQuestFlaggedCompleted(questID) and true or false
+    end
+    return false
 end
 
 local function ObjectivesFinished(questID)
@@ -117,7 +104,17 @@ local function ReadyToHand(questID)
     return false
 end
 
+-- Quest→writ index and WritDone results are expensive if rebuilt per writ per bag event.
+local byWritCache
+local writDoneCache = {}
+
+function ns.InvalidateQuestWritCache()
+    byWritCache = nil
+    wipe(writDoneCache)
+end
+
 local function QuestsForWrits()
+    if byWritCache then return byWritCache end
     local byWrit = {}
     for questID, writID in pairs(QuestBook()) do
         local key = type(writID) == "number" and writID or (OrderForLearned(writID) and ns.WritKey(OrderForLearned(writID)))
@@ -126,16 +123,70 @@ local function QuestsForWrits()
             byWrit[key][#byWrit[key] + 1] = questID
         end
     end
+    byWritCache = byWrit
     return byWrit
 end
 ns.QuestsForWrits = QuestsForWrits
 
+-- Permanent completion from the client's quest-completed flag (per character).
+-- Optional byWrit avoids a map rebuild when the caller already has one.
+function ns.WritDone(order, byWrit)
+    local key = ns.WritKey(order)
+    if not key then return false end
+    local cached = writDoneCache[key]
+    if cached ~= nil then return cached end
+    byWrit = byWrit or QuestsForWrits()
+    local quests = byWrit[key]
+    local done = false
+    if quests then
+        for _, questID in ipairs(quests) do
+            if QuestFlagged(questID) then
+                done = true
+                break
+            end
+        end
+    end
+    writDoneCache[key] = done
+    return done
+end
+
+-- Owns the writ item (bags and/or bank) and has not completed that writ.
+function ns.OwnsIncompleteWrit(order, byWrit, ownedSet)
+    if not order or ns.WritDone(order, byWrit) then return false end
+    local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+    if not writID then return false end
+    if ownedSet then return ownedSet[writID] and true or false end
+    local bags, bank = ns.CountStock(writID, true)
+    return ((bags or 0) + (bank or 0)) > 0
+end
+
+-- On the writ quest (quest log), incomplete.
+function ns.OnWritQuest(order, byWrit)
+    if not order or ns.WritDone(order, byWrit) then return false end
+    local key = ns.WritKey(order)
+    if not key then return false end
+    for _, questID in ipairs((byWrit or QuestsForWrits())[key] or {}) do
+        if InLog(questID) then return true, questID end
+    end
+    return false
+end
+
+-- Quest-log state wins over "owned but not started" when both apply.
+-- Optional byWrit / ownedSet let callers batch bag work once per refresh.
+function ns.IncompleteWritEngagement(order, byWrit, ownedSet)
+    if not order or ns.WritDone(order, byWrit) then return nil end
+    if ns.OnWritQuest(order, byWrit) then return "quest" end
+    if ns.OwnsIncompleteWrit(order, byWrit, ownedSet) then return "owned" end
+    return nil
+end
+
 function ns.WritStatus(order, byWrit)
-    if ns.WritDone(order) then return "done" end
+    byWrit = byWrit or QuestsForWrits()
+    if ns.WritDone(order, byWrit) then return "done" end
     local key = ns.WritKey(order)
     if not key then return end
     local found
-    for _, questID in ipairs((byWrit or QuestsForWrits())[key] or {}) do
+    for _, questID in ipairs(byWrit[key] or {}) do
         if InLog(questID) then
             if ReadyToHand(questID) then return "ready" end
             found = "short"
@@ -144,9 +195,18 @@ function ns.WritStatus(order, byWrit)
     return found
 end
 
+-- Bags first, then bank: where the required delivery item sits.
+function ns.WritRequiredItemWhere(order)
+    if not order or not order.item then return nil end
+    local bags, bank = ns.CountStock(order.item, true)
+    if (bags or 0) > 0 then return "bags" end
+    if (bank or 0) > 0 then return "bank" end
+    return nil
+end
+
 function ns.CheckWritsToday(announce)
     local flagged = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
-    if not flagged then
+    if not flagged and not IsQuestFlaggedCompleted then
         if announce then ns.Say("|cffff4040This client cannot check quest completion.|r") end
         return
     end
@@ -157,30 +217,31 @@ function ns.CheckWritsToday(announce)
         if key and not seen[key] then
             seen[key] = true
             known = known + 1
-        end
-        if order and flagged(questID) then
-            found = found + 1
-            ns.MarkWrit(order, true)
+            if ns.WritDone(order) then found = found + 1 end
         end
     end
     if announce then
         if known == 0 then
             ns.Say("No writ quests learned yet. They learn in the background at login, or when you accept/turn in a writ.")
         else
-            ns.Say(format("Scanned %d writ quest(s): %d turned in today.", known, found))
+            ns.Say(format("Scanned %d writ quest(s): %d completed.", known, found))
         end
     end
+    if ns.InvalidateQuestWritCache then ns.InvalidateQuestWritCache() end
     if ns.Refresh then ns.Refresh() end
+    if ns.RefreshItemTints then ns.RefreshItemTints() end
 end
 
 local scanning, quietScan, recheck
 
 local function LearnQuest(questID, title)
+    if IgnoredTitle(title) then return end
     Indexes()
     local order = title and strict[title:lower()]
     local writID = order and ns.WritKey(order)
     if not writID or ns.db.learned[questID] == writID then return end
     ns.db.learned[questID] = writID
+    if ns.InvalidateQuestWritCache then ns.InvalidateQuestWritCache() end
     if not quietScan then ns.Say(format("Quest %d = item %d (%s)", questID, writID, order.title)) end
     if not recheck then
         recheck = true
@@ -220,6 +281,7 @@ function ns.OnQuestAccepted(questID)
     quietScan = true
     if C_QuestLog and C_QuestLog.GetTitleForQuestID then
         local title = C_QuestLog.GetTitleForQuestID(questID)
+        if IgnoredTitle(title) then return end
         if title then
             LearnQuest(questID, title)
         elseif C_QuestLog.RequestLoadQuestByID then
@@ -244,6 +306,12 @@ function ns.OnQuestTurnedIn(questID)
         if title then titles[#titles + 1] = title end
     end
     lastTitle = nil
+    for _, title in ipairs(titles) do
+        if IgnoredTitle(title) then
+            if ns.Refresh then ns.Refresh() end
+            return
+        end
+    end
     local mapped = QuestBook()[questID]
     local order = OrderForLearned(mapped)
     if not order then
@@ -260,8 +328,9 @@ function ns.OnQuestTurnedIn(questID)
             order and order.title or "no writ"))
     end
     if order then
-        ns.MarkWrit(order, true)
+        if ns.InvalidateQuestWritCache then ns.InvalidateQuestWritCache() end
         if ns.Refresh then ns.Refresh() end
+        if ns.RefreshItemTints then ns.RefreshItemTints() end
     end
 end
 
@@ -276,4 +345,61 @@ function ns.KnownWritCount()
         end
     end
     return count
+end
+
+-- Clear legacy daily-expiry "done" timestamps (writs are one-time now).
+function ns.ClearLegacyWritDone(db)
+    db = db or ns.db
+    if not db or db.writOnce then return end
+    db.done = {}
+    db.writOnce = 1
+end
+
+local function QuestFlaggedAny(questID)
+    questID = tonumber(questID)
+    if not questID then return false end
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        return C_QuestLog.IsQuestFlaggedCompleted(questID) and true or false
+    end
+    if IsQuestFlaggedCompleted then
+        return IsQuestFlaggedCompleted(questID) and true or false
+    end
+    return false
+end
+
+local function PlayerFaction()
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    if faction == "Alliance" or faction == "Horde" then return faction end
+end
+
+-- Faction-specific one-time trade-post quests (not writ catalog rows).
+function ns.TradeQuestID(spec)
+    if type(spec) ~= "table" then return nil end
+    local faction = PlayerFaction()
+    if faction and spec[faction] then return spec[faction] end
+    -- Fallback: either ID completed counts if faction APIs are unavailable.
+    return spec.Alliance or spec.Horde
+end
+
+function ns.TradeQuestDone(spec)
+    if type(spec) ~= "table" then return false end
+    local faction = PlayerFaction()
+    if faction and spec[faction] then
+        return QuestFlaggedAny(spec[faction])
+    end
+    -- No faction: treat done if either side's ID is flagged (rare).
+    return QuestFlaggedAny(spec.Alliance) or QuestFlaggedAny(spec.Horde)
+end
+
+function ns.YoureHiredDone()
+    return ns.TradeQuestDone(ns.YOURE_HIRED)
+end
+
+function ns.SpecialDeliveriesDone()
+    return ns.TradeQuestDone(ns.SPECIAL_DELIVERIES)
+end
+
+-- True when the corner warning icon should show.
+function ns.TradeQuestWarningNeeded()
+    return not ns.YoureHiredDone() or not ns.SpecialDeliveriesDone()
 end

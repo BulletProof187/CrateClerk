@@ -4,7 +4,20 @@ local ADDON, ns = ...
 local floor, format = math.floor, string.format
 
 -- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
-ns.ADDON_VERSION = "1.1.1"
+ns.ADDON_VERSION = "2.0.0"
+
+-- Major.minor for splash / "significant update" gating (patch z ignored).
+function ns.VersionXY(version)
+    local text = tostring(version or ns.ADDON_VERSION or "")
+    local x, y = text:match("^(%d+)%.(%d+)")
+    return tonumber(x), tonumber(y)
+end
+
+function ns.VersionXYLabel(version)
+    local x, y = ns.VersionXY(version)
+    if not x then return nil end
+    return tostring(x) .. "." .. tostring(y or 0)
+end
 
 -- Forever 1.60.1: global GetAddOnMetadata is missing; use C_AddOns (pcall — raises on bad name).
 function ns.AddonVersion()
@@ -147,9 +160,70 @@ function ns.ApplyScale()
         end
     end
     if ns.auctionSheet then ns.auctionSheet:SetScale(scale) end
+    -- News/splash is parented to UIParent (like Options); apply the same scale as the main window.
+    if ns.splashFrame then ns.splashFrame:SetScale(scale) end
 end
 
-function ns.Coins(copper, onSheet)
+-- asProfit net/profit colors (UI vs auction sheet). Mild green / mild red —
+-- same softness either way so Net reward / Net profit tips and columns match.
+local PROFIT_POS = "|cff6dff9a"
+local PROFIT_NEG = "|cffff7373" -- ~1, 0.45, 0.45
+local PROFIT_POS_SHEET = "|cff2a6b2a"
+local PROFIT_NEG_SHEET = "|cffb05050"
+
+local COPPER_PER_SILVER = 100
+local COPPER_PER_GOLD = 10000
+
+-- Parse player money text → copper. Empty / whitespace → nil (callers treat as “no limit”
+-- or “use default”). Based on TSM MoneyFormatter.FromString (g/s/c, strip colors /
+-- thousands separators, reject leftover junk), extended with gold/silver/copper words
+-- and optional spaces. Bare digits = gold. Blizzard MoneyInputFrame has no string parser.
+-- Returns nil when the text is empty or invalid.
+function ns.ParseMoney(text)
+    if text == nil then return nil end
+    text = tostring(text):match("^%s*(.-)%s*$") or ""
+    if text == "" then return nil end
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    text = text:gsub(",", "")
+    text = text:lower()
+    text = text:gsub("golds?", "g"):gsub("silvers?", "s"):gsub("coppers?", "c")
+
+    local gold = tonumber(text:match("(%d+)%s*g"))
+    local silver = tonumber(text:match("(%d+)%s*s"))
+    local copper = tonumber(text:match("(%d+)%s*c"))
+    if not gold and not silver and not copper then
+        local bare = tonumber(text:match("^(%d+)$"))
+        if bare then return bare * COPPER_PER_GOLD end
+        return nil
+    end
+
+    local test = text
+    if gold then test = test:gsub("(%d+)%s*g", "", 1) end
+    if silver then test = test:gsub("(%d+)%s*s", "", 1) end
+    if copper then test = test:gsub("(%d+)%s*c", "", 1) end
+    if (test:match("^%s*(.-)%s*$") or "") ~= "" then return nil end
+
+    return (gold or 0) * COPPER_PER_GOLD + (silver or 0) * COPPER_PER_SILVER + (copper or 0)
+end
+
+-- Plain edit-box form (no colors): "5g 30s 12c". Empty string when nil/≤0.
+function ns.FormatMoneyInput(copper)
+    if copper == nil then return "" end
+    copper = floor(copper + 0.5)
+    if copper <= 0 then return "" end
+    local gold = floor(copper / COPPER_PER_GOLD)
+    local silver = floor((copper % COPPER_PER_GOLD) / COPPER_PER_SILVER)
+    local copperLeft = copper % COPPER_PER_SILVER
+    local parts = {}
+    if gold > 0 then parts[#parts + 1] = gold .. "g" end
+    if silver > 0 then parts[#parts + 1] = silver .. "s" end
+    if copperLeft > 0 or #parts == 0 then parts[#parts + 1] = copperLeft .. "c" end
+    return table.concat(parts, " ")
+end
+
+-- asProfit: wrap the whole amount in mild green (gain) or mild red (loss).
+-- Default/cost mode: negative (surplus) uses a green minus only.
+function ns.Coins(copper, onSheet, asProfit)
     local dash = onSheet and "|cff1a1208-|r" or "|cff808080-|r"
     if copper == nil then return dash end
     local goldLetter = onSheet and "|cff6b4e0a" or "|cffffd700"
@@ -168,8 +242,33 @@ function ns.Coins(copper, onSheet)
     else
         text = format("%d%sc|r", copperLeft, copperLetter)
     end
-    if sign then return (onSheet and "|cff1a1208-|r" or "|cff00ff00-|r") .. text end
+    if sign then
+        if asProfit then
+            local wrap = onSheet and PROFIT_NEG_SHEET or PROFIT_NEG
+            return wrap .. "-" .. text .. "|r"
+        end
+        local minus = onSheet and "|cff1a1208-|r" or "|cff00ff00-|r"
+        return minus .. text
+    end
+    if asProfit and copper > 0 then
+        return (onSheet and PROFIT_POS_SHEET or PROFIT_POS) .. text .. "|r"
+    end
     return text
+end
+
+-- "{qty} {unit}" ± profit-signed money (Writs Net reward / material tip lines).
+-- profit nil → qty/unit only (prices missing). Explicit "+" when profit > 0.
+function ns.NetRewardText(qty, unit, profit)
+    qty = qty or "?"
+    unit = unit or "rep"
+    if profit == nil then
+        return format("%s %s", qty, unit)
+    end
+    local money = ns.Coins(profit, nil, true)
+    if profit > 0 then
+        return format("%s %s +%s", qty, unit, money)
+    end
+    return format("%s %s %s", qty, unit, money)
 end
 
 function ns.Grouped(n)
@@ -193,9 +292,106 @@ local function HalfEven(value)
     return whole
 end
 
-function ns.RepOf(base)
+-- Forever-confirmed: Diplomat Legacy talent tree 1189 node 110314; each rank = +2% rep.
+local DIPLOMAT_TREE = 1189
+local DIPLOMAT_NODE = 110314
+
+function ns.ReadDiplomatRank()
+    local T = C_Traits
+    if not (T and T.GetConfigIDByTreeID and T.GetNodeInfo) then return nil end
+    local okCfg, configID = pcall(T.GetConfigIDByTreeID, DIPLOMAT_TREE)
+    if not (okCfg and configID) then return nil end
+    local okInfo, info = pcall(T.GetNodeInfo, configID, DIPLOMAT_NODE)
+    if not (okInfo and type(info) == "table") then return nil end
+    local rank = tonumber(info.activeRank)
+    if not rank then return nil end
+    rank = math.floor(rank + 0.5)
+    if rank < 0 then rank = 0 end
+    if rank > 5 then rank = 5 end
+    return rank
+end
+
+function ns.DiplomatRank()
     local db = ns.db
-    if db and db.legacyRep then return HalfEven(base * 1.1) end
+    if not db then return 0 end
+    local key = ns.CharKey and ns.CharKey() or "?"
+    db.diplomatRanks = db.diplomatRanks or {}
+    local rank = tonumber(db.diplomatRanks[key])
+    if not rank then return 0 end
+    rank = math.floor(rank + 0.5)
+    if rank < 0 then return 0 end
+    if rank > 5 then return 5 end
+    return rank
+end
+
+function ns.SetDiplomatRank(rank)
+    local db = ns.db
+    if not db then return end
+    rank = tonumber(rank)
+    if not rank then return end
+    rank = math.floor(rank + 0.5)
+    if rank < 0 then rank = 0 end
+    if rank > 5 then rank = 5 end
+    local key = ns.CharKey and ns.CharKey() or "?"
+    db.diplomatRanks = db.diplomatRanks or {}
+    db.diplomatRanks[key] = rank
+end
+
+-- First login per character only: seed Options field from C_Traits; never overwrite after.
+function ns.EnsureDiplomatRankSeeded()
+    local db = ns.db
+    if not db then return end
+    local key = ns.CharKey and ns.CharKey() or "?"
+    db.diplomatRankSeeded = db.diplomatRankSeeded or {}
+    if db.diplomatRankSeeded[key] then return end
+    db.diplomatRanks = db.diplomatRanks or {}
+    local rank = ns.ReadDiplomatRank()
+    if rank == nil then
+        -- Traits unread: migrate old flat +10% checkbox once; else retry next call/login.
+        if db.legacyRep == nil then return end
+        rank = db.legacyRep and 5 or 0
+    end
+    db.diplomatRanks[key] = rank
+    db.diplomatRankSeeded[key] = true
+    db.legacyRep = nil
+end
+
+-- Re-read live Diplomat rank; if Options field differs, update it. announce → chat line.
+function ns.SyncDiplomatRankFromTraits(announce)
+    local live = ns.ReadDiplomatRank()
+    if live == nil then return false end
+    -- Ensure a seeded slot exists so SetDiplomatRank owns this character.
+    local db = ns.db
+    if db then
+        local key = ns.CharKey and ns.CharKey() or "?"
+        db.diplomatRankSeeded = db.diplomatRankSeeded or {}
+        db.diplomatRanks = db.diplomatRanks or {}
+        if not db.diplomatRankSeeded[key] then
+            db.diplomatRanks[key] = live
+            db.diplomatRankSeeded[key] = true
+            db.legacyRep = nil
+            if ns.SyncOptions then ns.SyncOptions() end
+            ns.Refresh()
+            if announce then
+                ns.Say("Diplomat talent setting updated. New rank: " .. live)
+            end
+            return true
+        end
+    end
+    local current = ns.DiplomatRank()
+    if live == current then return false end
+    ns.SetDiplomatRank(live)
+    if ns.SyncOptions then ns.SyncOptions() end
+    ns.Refresh()
+    if announce then
+        ns.Say("Diplomat talent setting updated. New rank: " .. live)
+    end
+    return true
+end
+
+function ns.RepOf(base)
+    local rank = ns.DiplomatRank()
+    if rank > 0 then return HalfEven(base * (1 + rank * 0.02)) end
     return base
 end
 
@@ -219,13 +415,37 @@ function ns.PriceOf(itemID)
     local book = ns.PriceBook()
     local ok, value
     if book == "TSM" then
-        ok, value = pcall(TSM_API.GetCustomPriceValue, ns.db.priceSource, "i:" .. itemID)
+        -- Custom-price string: default DBRecent (`dbrecent`); never min buyout / DBMarket unless chosen.
+        local source = ns.db.priceSource or ns.DEFAULT_PRICE_SOURCE or "dbrecent"
+        ok, value = pcall(TSM_API.GetCustomPriceValue, source, "i:" .. itemID)
     elseif book == "Auctionator" then
         ok, value = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, ADDON, itemID)
     elseif book == "Native" then
         return ns.NativePriceOf(itemID)
     end
     if ok and type(value) == "number" and value > 0 then return value end
+end
+
+-- Unit copper for Plan Real net after live AH ladder (Planner prefers ladders first).
+-- Fixed order, stop at first hit: TSM Recent (`dbrecent`) → Auctionator scan → native saved scan.
+-- Independent of Options market/recent for Estimate; Real net always prefers Recent when TSM exists.
+function ns.RealNetPriceOf(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or not ns.db then return nil end
+    if ns.UsingTSM and ns.UsingTSM() then
+        local ok, value = pcall(TSM_API.GetCustomPriceValue, "dbrecent", "i:" .. itemID)
+        if ok and type(value) == "number" and value > 0 then return value end
+    end
+    if UsingAuctionator() then
+        local ok, value = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, ADDON, itemID)
+        if ok and type(value) == "number" and value > 0 then return value end
+    end
+    return ns.NativePriceOf(itemID)
+end
+
+-- Back-compat alias used by Plan Real net path.
+function ns.ScannedPriceOf(itemID)
+    return ns.RealNetPriceOf(itemID)
 end
 
 -- Bags always. Bank when withBank and the client can count bank items (bank closed is fine).
@@ -309,20 +529,42 @@ function ns.ClearPageSkips(page)
     if ns.db and ns.db.skip then ns.db.skip[page] = {} end
 end
 
+-- Last column on every sheet tab is "each" (Per favor / Cost per rep*); default ascending (lowest cost best).
+local DEFAULT_SORT_KEY = "each"
+
 function ns.SortRising(page)
     local flag = ns.db and ns.db.sortAsc and ns.db.sortAsc[page]
     if flag == nil then return true end
     return flag and true or false
 end
 
+-- Session-only: header click on this page. Until then, EnsureDefaultSort re-applies defaults.
+ns.sortTouched = ns.sortTouched or {}
+
 function ns.ChooseSort(page, key)
     local db = ns.db
+    ns.sortTouched[page] = true
     if db.sort[page] == key then
         db.sortAsc[page] = not ns.SortRising(page)
     else
         db.sort[page] = key
-        db.sortAsc[page] = true
+        -- Writs Net profit: highest-first. Cost per rep / other tabs: ascending.
+        if page == "writs" and key == "sum" then
+            db.sortAsc[page] = false
+        else
+            db.sortAsc[page] = true
+        end
     end
+end
+
+-- Call on tab show / Refresh while the user has not clicked a header this session.
+function ns.EnsureDefaultSort(page)
+    if not (ns.db and page and page ~= "plan") then return end
+    if ns.sortTouched[page] then return end
+    ns.db.sort = ns.db.sort or {}
+    ns.db.sortAsc = ns.db.sortAsc or {}
+    ns.db.sort[page] = DEFAULT_SORT_KEY
+    ns.db.sortAsc[page] = true
 end
 
 function ns.OrderRows(rows, page, key, labelOf)
@@ -424,6 +666,7 @@ local function RememberWritItem(itemID)
     if name then ns.seenWritName[itemID] = name end
     if order then
         order.foundID = itemID
+        ns.writByItemID[itemID] = order
         return order
     end
     if not name then return end
@@ -432,8 +675,8 @@ local function RememberWritItem(itemID)
         order.foundID = itemID
         if not order.staticID then
             order.staticID = itemID
-            ns.writByItemID[itemID] = order
         end
+        ns.writByItemID[itemID] = order
     end
     return order
 end
@@ -466,19 +709,25 @@ function ns.WritItemID(order)
 end
 
 function ns.ScoreWrit(order)
-    local row = { order = order, rep = ns.RepOf(order.rep) }
+    -- Single gate for writ reputation (+Diplomat via RepOf). Sheets, tips, Plan, Ready footer all use row.rep.
+    local base = order.rep or (order.rank and ns.WRIT_REP and ns.WRIT_REP[order.rank]) or 0
+    local row = { order = order, rep = ns.RepOf(base) }
     row.writID = ns.WritItemID(order)
     row.writ = ns.PriceOf(row.writID)
     row.unit = ns.PriceOf(order.item)
     row.materials = row.unit and row.unit * order.count
+    row.coin = order.coin or (order.rank and ns.WRIT_COIN[order.rank]) or 0
     row.writs = row.writID and ItemCount(row.writID) or 0
     row.items = ItemCount(order.item)
     row.nameKey = (order.label or ""):lower()
     row.trade = (order.trade or ""):lower()
     row.rankOrder = ns.WRIT_RANK[order.rank]
     if row.writ and row.materials then
-        row.sum = row.writ + row.materials
-        row.each = row.sum / row.rep
+        local coin = row.coin or 0
+        local spent = row.writ + row.materials
+        -- Net profit (column): coin − writ − materials. Cost per rep stays cost-signed.
+        row.sum = coin - spent
+        row.each = (spent - coin) / row.rep
     end
     local skipKey = ns.WritKey(order)
     if skipKey and ns.IsSkipped("writs", skipKey) then
@@ -490,13 +739,122 @@ end
 
 function ns.WritRows()
     local rows, priced = {}, false
+    local showDone = ns.db and ns.db.showCompletedWrits
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
     for _, order in ipairs(ns.WRITS) do
-        local row = ns.ScoreWrit(order)
-        if row.writ or row.unit then priced = true end
-        if not ns.db.listedOnly or row.writ then rows[#rows + 1] = row end
+        if showDone or not ns.WritDone(order, byWrit) then
+            local row = ns.ScoreWrit(order)
+            if row.writ or row.unit then priced = true end
+            if not ns.db.listedOnly or row.writ then rows[#rows + 1] = row end
+        end
     end
     ns.OrderRows(rows, "writs", ns.db.sort.writs or "each", function(row) return row.nameKey end)
     return rows, priced
+end
+
+-- Average Writs-tab Cost per rep for incomplete writs of a sealed-writ rank.
+-- Returns average copper-per-rep cost, or nil when no priced row exists for that rank.
+function ns.SealedWritAvgEach(rank)
+    if not rank or not ns.WRITS then return nil end
+    local sum, n = 0, 0
+    for _, order in ipairs(ns.WRITS) do
+        if order.rank == rank and not ns.WritDone(order) then
+            local row = ns.ScoreWrit(order)
+            if row.each then
+                sum = sum + row.each
+                n = n + 1
+            end
+        end
+    end
+    if n == 0 then return nil end
+    return sum / n, n
+end
+
+-- Best Special Deliveries sealed-writ choice from live Writs-tab Cost per rep averages.
+-- Cost per rep is copper cost per reputation; the best free reward is the rank with the
+-- *lowest* average among incomplete priced writs of that rank.
+-- Returns label, rank, avgEach — or nil when no choice has prices.
+function ns.BestSealedWritChoice()
+    local bag = ns.SEALED_WRIT_BY_RANK
+    local ranks = (ns.SPECIAL_DELIVERIES and ns.SPECIAL_DELIVERIES.sealedRanks)
+        or { "Journeyman", "Expert", "Artisan" }
+    local bestLabel, bestRank, bestAvg
+    for _, rank in ipairs(ranks) do
+        local info = bag and bag[rank]
+        local avg = ns.SealedWritAvgEach(rank)
+        if info and avg and (not bestAvg or avg < bestAvg) then
+            bestAvg, bestRank, bestLabel = avg, rank, info.label
+        end
+    end
+    if not bestLabel then return nil end
+    return bestLabel, bestRank, bestAvg
+end
+
+local PRICE_STALE_SECONDS = 2 * 86400
+
+-- Auctionator public age is whole days via GetAuctionAgeByItemID (nil if never seen or >21 days).
+local function AuctionatorMaxWritAgeDays()
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+        and Auctionator.API.v1.GetAuctionAgeByItemID
+    if type(api) ~= "function" or not ns.WRITS then return nil end
+    local maxAge
+    for _, order in ipairs(ns.WRITS) do
+        if not ns.WritDone(order) then
+            local row = ns.ScoreWrit(order)
+            if row.each then
+                for _, itemID in ipairs({ order.item, row.writID }) do
+                    if itemID then
+                        local ok, age = pcall(api, ADDON, itemID)
+                        if ok and type(age) == "number" then
+                            if not maxAge or age > maxAge then maxAge = age end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return maxAge
+end
+
+-- Freshness of the active price book for sealed-writ tips.
+-- Returns: fresh (bool), detail (string for debug/report).
+-- Native: CrateClerkDB.nativeScanAt (unix). Missing stamp → not fresh.
+-- Auctionator: max GetAuctionAgeByItemID days among priced incomplete writ materials/writs; ≥2 → stale; no ages → not fresh.
+-- TSM: TSM_API exposes no scan timestamp → age check skipped (fresh=true when prices exist).
+function ns.PriceBookIsFresh()
+    local book = ns.PriceBook()
+    if book == "Native" then
+        local at = ns.db and ns.db.nativeScanAt
+        if type(at) ~= "number" or at <= 0 then
+            return false, "native:no-nativeScanAt"
+        end
+        local now = time and time() or 0
+        if now <= 0 then return false, "native:no-clock" end
+        if (now - at) >= PRICE_STALE_SECONDS then
+            return false, "native:nativeScanAt-stale"
+        end
+        return true, "native:nativeScanAt"
+    elseif book == "Auctionator" then
+        local ageDays = AuctionatorMaxWritAgeDays()
+        if ageDays == nil then
+            return false, "auctionator:no-GetAuctionAgeByItemID"
+        end
+        if ageDays >= 2 then
+            return false, "auctionator:GetAuctionAgeByItemID-stale"
+        end
+        return true, "auctionator:GetAuctionAgeByItemID"
+    end
+    -- TSM (or unknown): no public timestamp on TSM_API.
+    return true, "tsm:no-public-stamp"
+end
+
+-- Label for tip when prices+freshness OK; otherwise nil (use fallback copy).
+function ns.SealedWritTipLabel()
+    local label = ns.BestSealedWritChoice()
+    if not label then return nil, "no-prices" end
+    local fresh = ns.PriceBookIsFresh()
+    if not fresh then return nil, "stale-or-no-stamp" end
+    return label, "ok"
 end
 
 function ns.ScoreReceipt(crate, favorEach, favorFrom)

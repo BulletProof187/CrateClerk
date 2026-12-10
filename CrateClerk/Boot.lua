@@ -1,7 +1,9 @@
 -- Saved data, slash commands, and login events.
 local ADDON, ns = ...
 
+-- TSM custom-price string for DBRecent (not DBMarket / min buyout).
 local DEFAULT_SOURCE = "dbrecent"
+ns.DEFAULT_PRICE_SOURCE = DEFAULT_SOURCE
 local LOGO = "Interface\\AddOns\\CrateClerk\\media\\Logo"
 
 local function Fresh()
@@ -10,7 +12,20 @@ local function Fresh()
         tipReward = true,
         tipPrices = false,
         tipMath = false,
+        tipAnyIncompleteWrit = false,
+        tintBagBank = true,
+        highlightCompletedWrits = false,
+        -- High value writs sparkle (Tips.lua ns.IsHighValueWrit reads these).
+        sparkleEnabled = false,
+        sparkleMode = "top", -- "top" | "net"
+        sparkleTopPct = 25,
+        -- Net-profit sparkle threshold in copper (default 30s). Legacy gold/silver keys migrated in InitDB.
+        sparkleNetCopper = 3000,
+        sparkleNetGold = 0,
+        sparkleNetSilver = 30,
         listedOnly = true,
+        showCompletedWrits = false,
+        splashHideUntil = nil,
         page = "crates",
         goal = 100,
         goalKind = "favor",
@@ -26,12 +41,15 @@ local function Fresh()
         nativeScanAt = 0,
         nativeReplicateAt = 0,
         autoHandIn = true,
-        legacyRep = false,
+        -- Per-character Diplomat Legacy talent rank (0–5); seeded once via C_Traits.
+        diplomatRanks = {},
+        diplomatRankSeeded = {},
         scale = 1,
         debug = false,
         minimapAngle = 220,
+        -- Last column (each): ascending on all sheet tabs (lowest cost best).
         sort = { crates = "each", writs = "each", receipts = "each" },
-        sortAsc = {},
+        sortAsc = { crates = true, writs = true, receipts = true },
         skip = { crates = {}, writs = {}, receipts = {} },
         done = {},
         learned = {},
@@ -100,64 +118,92 @@ local function MigrateIdKeys(db)
     db.idKeys = 1
 end
 
+local function MigrateMoneyFields(db)
+    if db.planBudgetCopper == nil and db.planBudgetGold ~= nil then
+        local gold = tonumber(db.planBudgetGold)
+        if gold and gold > 0 then db.planBudgetCopper = math.floor(gold * 10000 + 0.5) end
+    end
+    if db.sparkleNetCopper == nil then
+        local gold = tonumber(db.sparkleNetGold) or 0
+        local silver = tonumber(db.sparkleNetSilver) or 30
+        if gold < 0 then gold = 0 end
+        if silver < 0 then silver = 0 end
+        db.sparkleNetCopper = math.floor(gold * 10000 + silver * 100 + 0.5)
+    end
+end
+
 local function InitDB()
     CrateClerkDB = CrateClerkDB or {}
     FillDefaults(CrateClerkDB, Fresh())
     ns.db = CrateClerkDB
     MigrateIdKeys(ns.db)
-    ns.DropExpiredWrits()
+    MigrateMoneyFields(ns.db)
+    -- Writs are one-time: drop legacy daily-expiry "turned in today" timestamps.
+    if ns.ClearLegacyWritDone then ns.ClearLegacyWritDone(ns.db) end
 end
 
 local function Help()
     ns.Say("Commands:")
     ns.Say("/clerk - open or close the window")
     ns.Say("/clerk best [n] - print the n best crate fills")
-    ns.Say("/clerk source <TSM price> - for example dbmarket, or reset")
+    ns.Say("/clerk source <TSM price> - for example dbrecent (default), dbmarket, or reset")
     ns.Say("/clerk reward <rank> <plain|made> <favor> [silver]")
     ns.Say("/clerk reward reset - clear reward corrections")
-    ns.Say("/clerk scan - mark writs turned in today")
+    ns.Say("/clerk scan - refresh which writs this character has completed")
+    ns.Say("/clerk news - show the latest significant-update notes")
     ns.Say("/clerk debug - print writ turn-in matching")
+    ns.Say("/clerk perf - last bag/tint refresh timings")
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
     ns.Say("/clerk diplomat - probe Legacy Diplomat talent (rank/5)")
         ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
 end
 
--- Forever-confirmed (Makar 2026-12-10): Diplomat = Legacy tree 1189 (Resourcefulness),
--- node 110314, max 5. Rank = C_Traits.GetNodeInfo(...).activeRank (0 = unlearned).
-local DIPLOMAT_TREE = 1189
-local DIPLOMAT_NODE = 110314
+-- Probe kept: live C_Traits rank vs Options field (ns.DiplomatRank).
 local DIPLOMAT_SPELL = 1225485
-local DIPLOMAT_MAX = 5
 
 local function ProbeDiplomat()
-    local T = C_Traits
-    if T and T.GetConfigIDByTreeID and T.GetNodeInfo then
-        local okCfg, configID = pcall(T.GetConfigIDByTreeID, DIPLOMAT_TREE)
-        if okCfg and configID then
-            local okInfo, info = pcall(T.GetNodeInfo, configID, DIPLOMAT_NODE)
-            if okInfo and type(info) == "table" then
-                local rank = tonumber(info.activeRank) or 0
-                local maxR = tonumber(info.maxRanks) or DIPLOMAT_MAX
-                ns.Say(string.format(
-                    "Diplomat: %s — %d/%d (tree %d node %d config %s)",
-                    rank > 0 and "yes" or "no",
-                    rank,
-                    maxR,
-                    DIPLOMAT_TREE,
-                    DIPLOMAT_NODE,
-                    tostring(configID)
-                ))
-                return
-            end
-        end
+    local live = ns.ReadDiplomatRank and ns.ReadDiplomatRank()
+    local opted = ns.DiplomatRank and ns.DiplomatRank() or 0
+    if live ~= nil then
+        ns.Say(string.format(
+            "Diplomat: live %d/5 (tree 1189 node 110314); Options field %d/5 (+%d%% rep)",
+            live, opted, opted * 2
+        ))
+        return
     end
     local has = type(IsPlayerSpell) == "function" and IsPlayerSpell(DIPLOMAT_SPELL)
     ns.Say(string.format(
-        "Diplomat: %s — rank unknown (IsPlayerSpell %d; C_Traits unavailable)",
-        has and "yes" or "no",
-        DIPLOMAT_SPELL
+        "Diplomat: Options field %d/5 (+%d%%); live unread (IsPlayerSpell %s)",
+        opted, opted * 2, has and "yes" or "no"
     ))
+end
+
+-- Forever Legacy UI close is unconfirmed as a named event; hook LegacySystemFrame OnHide
+-- (Blizzard_LegacySystem). TRAIT_CONFIG_UPDATED fires on commit, not specifically on close.
+local function HookLegacySystemClose()
+    local frame = _G.LegacySystemFrame
+    if not frame or frame.CrateClerkDiplomatHide then return frame ~= nil end
+    frame.CrateClerkDiplomatHide = true
+    frame:HookScript("OnHide", function()
+        -- Next frame so committed trait ranks are visible to GetNodeInfo.
+        C_Timer.After(0, function()
+            if ns.SyncDiplomatRankFromTraits then
+                ns.SyncDiplomatRankFromTraits(true)
+            end
+        end)
+    end)
+    return true
+end
+
+local function EnsureLegacyCloseHook()
+    if HookLegacySystemClose() then return end
+    if C_AddOns and C_AddOns.LoadAddOn then
+        pcall(C_AddOns.LoadAddOn, "Blizzard_LegacySystem")
+    elseif LoadAddOn then
+        pcall(LoadAddOn, "Blizzard_LegacySystem")
+    end
+    HookLegacySystemClose()
 end
 
 local function PrintBest(limit)
@@ -244,9 +290,16 @@ SlashCmdList.CRATECLERK = function(message)
         ns.Refresh()
     elseif command == "scan" then
         ns.CheckWritsToday(true)
+    elseif command == "news" then
+        if ns.ShowNews then ns.ShowNews() else ns.Say("Release notes are unavailable.") end
     elseif command == "debug" then
         ns.db.debug = not ns.db.debug
         ns.Say("Turn-in debug: " .. (ns.db.debug and "on" or "off"))
+    elseif command == "perf" then
+        local tintMs = ns.LastTintRebuildMs and ns.LastTintRebuildMs() or 0
+        local bagMs = ns.LastBagRefreshMs and ns.LastBagRefreshMs() or 0
+        ns.Say(string.format("Last bag refresh %.1f ms; last tint rebuild %.1f ms (window %s).",
+            bagMs, tintMs, (ns.frame and ns.frame:IsShown()) and "open" or "closed"))
     elseif command == "tsmdebug" then
         ns.ListShoppingBoxes()
     elseif command == "tsmbox" then
@@ -341,14 +394,49 @@ local function CreateMinimapButton()
     btn:Show()
 end
 
+local bagRefreshQueued
+local lastBagRefreshMs = 0
+
+function ns.LastBagRefreshMs()
+    return lastBagRefreshMs
+end
+
+-- Coalesce bag storms (craft / move / consume) into one deferred tint+window pass.
+local function ScheduleBagRefresh(reason)
+    if ns.BankMoveActive and ns.BankMoveActive() then return end
+    if bagRefreshQueued then return end
+    bagRefreshQueued = true
+    local after = (C_Timer and C_Timer.After) and C_Timer.After or function(_, fn) fn() end
+    after(0.3, function()
+        bagRefreshQueued = false
+        if ns.BankMoveActive and ns.BankMoveActive() then return end
+        local t0 = debugprofilestop and debugprofilestop() or nil
+        if ns.RefreshItemTints then ns.RefreshItemTints(true) end
+        -- Refresh() already no-ops when the main window is hidden (no TSM/price work).
+        if ns.Refresh then ns.Refresh() end
+        if t0 and debugprofilestop then
+            lastBagRefreshMs = debugprofilestop() - t0
+            if ns.db and ns.db.debug then
+                ns.Say(string.format("|cffb0b0b0Bag refresh (%.1f ms, %s)|r",
+                    lastBagRefreshMs, reason or "bag"))
+            end
+        end
+    end)
+end
+
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("ADDON_LOADED")
 watch:SetScript("OnEvent", function(self, event, arg1, arg2)
     if event == "ADDON_LOADED" then
+        if arg1 == "Blizzard_LegacySystem" then
+            HookLegacySystemClose()
+            return
+        end
         if arg1 ~= ADDON then return end
         InitDB()
         ns.HookItemTips()
-        self:UnregisterEvent("ADDON_LOADED")
+        if ns.HookWritTipsAndTints then ns.HookWritTipsAndTints() end
+        -- Keep ADDON_LOADED registered for Blizzard_LegacySystem (load-on-demand) OnHide hook.
         self:RegisterEvent("PLAYER_LOGIN")
         self:RegisterEvent("BAG_UPDATE_DELAYED")
         self:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
@@ -357,7 +445,7 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         self:RegisterEvent("UPDATE_FACTION")
         self:RegisterEvent("PLAYER_REGEN_DISABLED")
         self:RegisterEvent("PLAYER_REGEN_ENABLED")
-        for _, name in ipairs({ "QUEST_COMPLETE", "QUEST_TURNED_IN", "QUEST_DATA_LOAD_RESULT", "QUEST_ACCEPTED", "QUEST_REMOVED" }) do
+        for _, name in ipairs({ "QUEST_COMPLETE", "QUEST_TURNED_IN", "QUEST_DATA_LOAD_RESULT", "QUEST_ACCEPTED", "QUEST_REMOVED", "BANKFRAME_OPENED" }) do
             pcall(self.RegisterEvent, self, name)
         end
         return
@@ -367,6 +455,16 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         self:UnregisterEvent("PLAYER_LOGIN")
         CreateMinimapButton()
         ns.ScanWritItems()
+        EnsureLegacyCloseHook()
+        -- Seed Diplomat rank once traits are available (first login per character only).
+        C_Timer.After(1, function()
+            if ns.EnsureDiplomatRankSeeded then
+                ns.EnsureDiplomatRankSeeded()
+                if ns.SyncOptions then ns.SyncOptions() end
+                ns.Refresh()
+            end
+            EnsureLegacyCloseHook()
+        end)
         C_Timer.After(5, function()
             if ns.PriceBook() == "Native" and not ns.HasNativePrices() then
                 ns.Say("|cffff8a80No saved AH prices yet. Open the auction house and run AH scan, or enable TSM / Auctionator.|r")
@@ -376,6 +474,7 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
             if ns.KnownWritCount() < #ns.WRITS then
                 ns.LearnWritQuestRange(ns.QUEST_SCAN_MIN, ns.QUEST_SCAN_MAX, true)
             end
+            if ns.ShowSplash then ns.ShowSplash(false) end
         end)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         local id = tonumber(arg1)
@@ -396,14 +495,21 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         -- Forever may pass (questLogIndex, questID) or (questID).
         local questID = tonumber(arg2) or tonumber(arg1)
         if ns.OnQuestAccepted then ns.OnQuestAccepted(questID) end
+        if ns.InvalidateQuestWritCache then ns.InvalidateQuestWritCache() end
         ns.Refresh()
+        if ns.RefreshItemTints then ns.RefreshItemTints() end
     elseif event == "BAG_UPDATE_DELAYED" then
-        -- Skip full redraw while Get from bank is mid-run; withdraw refreshes when it settles.
-        if ns.BankMoveActive and ns.BankMoveActive() then return end
+        ScheduleBagRefresh("bag")
+    elseif event == "BANKFRAME_OPENED" then
+        if ns.RefreshItemTints then ns.RefreshItemTints() end
+    elseif event == "QUEST_REMOVED" then
+        if ns.InvalidateQuestWritCache then ns.InvalidateQuestWritCache() end
+        if ns.RefreshItemTints then ns.RefreshItemTints() end
         ns.Refresh()
-    elseif event == "QUEST_REMOVED" or event == "PLAYER_REGEN_ENABLED"
+    elseif event == "PLAYER_REGEN_ENABLED"
         or event == "CURRENCY_DISPLAY_UPDATE"
         or event == "PLAYER_LEVEL_UP" or event == "UPDATE_FACTION" then
+        if ns.RefreshItemTints then ns.RefreshItemTints() end
         ns.Refresh()
     end
 end)

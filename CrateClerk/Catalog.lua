@@ -2,7 +2,13 @@
 local ADDON, ns = ...
 
 ns.FAVOR_CURRENCY = 3402
-ns.SEALED_WRIT = 248206
+ns.SEALED_WRIT = 248206 -- legacy generic sealed writ (AH / footer price)
+-- Ranked sealed writs (Special Deliveries reward choices; You're Hired! grants Journeyman).
+ns.SEALED_WRIT_BY_RANK = {
+    Journeyman = { id = 262888, label = "Sealed Journeyman's Writ" },
+    Expert = { id = 262889, label = "Sealed Expert's Writ" },
+    Artisan = { id = 262890, label = "Sealed Artisan's Writ" },
+}
 ns.RECEIPT_ITEM = 262902
 ns.RECEIPT_LABEL = "Forged Delivery Receipt"
 ns.RECEIPT_FAVOR = 15
@@ -23,7 +29,29 @@ ns.RANK = {
     Artisan = { level = 35, order = 4 },
 }
 ns.WRIT_RANK = { Journeyman = 1, Expert = 2, Artisan = 3 }
-ns.WRIT_REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+-- Forever Dec 8 2026 hotfix: one-time writs; rep and coin-pouch caps (copper).
+ns.WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
+ns.WRIT_COIN = { Journeyman = 10000, Expert = 25000, Artisan = 60000 }
+-- One-time intro quests from Dokimi / Marcy Baker — never learn or track as writs.
+-- Quest IDs: AHledger Forever player recordings (Alliance Marcy / Horde Dokimi).
+ns.IGNORE_QUEST_TITLES = {
+    ["you're hired!"] = true,
+    ["special deliveries"] = true,
+}
+ns.YOURE_HIRED = {
+    title = "You're Hired!",
+    Alliance = 100360,
+    Horde = 100361,
+    rep = 3000, -- base; display via ns.RepOf (Diplomat)
+}
+ns.SPECIAL_DELIVERIES = {
+    title = "Special Deliveries",
+    Alliance = 100362,
+    Horde = 100363,
+    rep = 4000, -- base; display via ns.RepOf (Diplomat)
+    -- Reward choice ranks (same sealed writs for both factions).
+    sealedRanks = { "Journeyman", "Expert", "Artisan" },
+}
 
 -- favor and coin (copper) paid at the crate NPC. kind is "plain" or "made".
 ns.PAYOUT = {
@@ -333,6 +361,7 @@ for _, trade in ipairs(professions) do
                 trade = trade,
                 rank = rank,
                 rep = ns.WRIT_REP[rank],
+                coin = ns.WRIT_COIN[rank],
             }
             ns.WRITS[#ns.WRITS + 1] = order
             ns.writByTitle[order.title] = order
