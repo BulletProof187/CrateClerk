@@ -132,25 +132,50 @@ jobs:
       - name: Upload to CurseForge
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          ZIP_NAME: ${{ steps.ver.outputs.zip }}
         run: |
-          # Use @file for metadata so changelog quotes/apostrophes do not break shell -F quoting.
-          set +e
-          HTTP=$(curl -sS -w "%{http_code}" -X POST \
-            -H "X-Api-Token: ${CF_API_KEY}" \
-            -F "metadata=</tmp/metadata.json;type=application/json" \
-            -F "file=@dist/${{ steps.ver.outputs.zip }};type=application/zip" \
-            "https://wow.curseforge.com/api/projects/1856969/upload-file" \
-            -o /tmp/cf-upload.json)
-          STATUS=$?
-          set -e
-          echo "CurseForge HTTP $HTTP"
-          echo "CurseForge response:"
-          cat /tmp/cf-upload.json || true
-          echo
-          if [ "$STATUS" -ne 0 ] || [ "$HTTP" != "200" ]; then
-            echo "CurseForge upload failed (curl=$STATUS http=$HTTP)" >&2
-            exit 1
-          fi
+          # Python multipart avoids shell-quoting bugs that break changelog text / return opaque 400s.
+          python3 <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          try:
+              import requests
+          except ImportError:
+              import subprocess
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "requests"])
+              import requests
+
+          token = os.environ["CF_API_KEY"]
+          zip_name = os.environ["ZIP_NAME"]
+          zip_path = f"dist/{zip_name}"
+          with open("/tmp/metadata.json", encoding="utf-8") as f:
+              metadata = f.read()
+          with open(zip_path, "rb") as zf:
+              resp = requests.post(
+                  "https://wow.curseforge.com/api/projects/1856969/upload-file",
+                  headers={"X-Api-Token": token},
+                  files={
+                      "metadata": ("metadata.json", metadata, "application/json"),
+                      "file": (zip_name, zf, "application/zip"),
+                  },
+                  timeout=120,
+              )
+          print("CurseForge HTTP", resp.status_code)
+          print("CurseForge response:")
+          print(resp.text)
+          if resp.status_code != 200:
+              sys.exit(1)
+          data = resp.json()
+          file_id = data.get("id")
+          if not file_id:
+              print("No file id in response", file=sys.stderr)
+              sys.exit(1)
+          print(f"CurseForge file URL: https://www.curseforge.com/wow/addons/crateclerk/files/{file_id}")
+          PY
 
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
