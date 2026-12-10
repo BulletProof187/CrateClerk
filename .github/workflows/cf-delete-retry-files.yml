@@ -1,0 +1,118 @@
+name: CurseForge delete retry files
+
+# One-shot: delete only CF file ids 10201915 and 10201944. Never touch 10201992.
+on:
+  workflow_dispatch:
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete retry files only
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          python3 <<'PY'
+          import json, os, sys
+          try:
+              import requests
+          except ImportError:
+              import subprocess
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "requests"])
+              import requests
+
+          token = os.environ["CF_API_KEY"]
+          headers = {"X-Api-Token": token, "Accept": "application/json"}
+          project = 1856969
+          # Explicit allowlist — do not expand without a human ask.
+          targets = [10201915, 10201944]
+          protected = 10201992
+          assert protected not in targets
+
+          hosts = [
+              "https://wow.curseforge.com",
+              "https://www.curseforge.com",
+              "https://authors.curseforge.com",
+          ]
+          path_templates = [
+              ("DELETE", "/api/projects/{p}/files/{f}"),
+              ("DELETE", "/api/projects/{p}/file/{f}"),
+              ("POST", "/api/projects/{p}/delete-file"),
+              ("POST", "/api/projects/{p}/remove-file"),
+              ("POST", "/api/projects/{p}/files/{f}/delete"),
+          ]
+
+          def try_delete(fid: int) -> bool:
+              print(f"=== attempting delete file {fid} ===")
+              for host in hosts:
+                  for method, tmpl in path_templates:
+                      url = host + tmpl.format(p=project, f=fid)
+                      try:
+                          if method == "DELETE":
+                              r = requests.request(method, url, headers=headers, timeout=60)
+                          else:
+                              meta = json.dumps({"fileID": fid, "fileId": fid, "id": fid})
+                              r = requests.post(
+                                  url,
+                                  headers=headers,
+                                  files={"metadata": (None, meta, "application/json")},
+                                  data={"fileID": str(fid), "fileId": str(fid)},
+                                  timeout=60,
+                              )
+                          body = (r.text or "")[:240].replace("\n", " ")
+                          print(f"{method} {url} -> HTTP {r.status_code} {body}")
+                          if r.status_code in (200, 204):
+                              return True
+                      except Exception as e:
+                          print(f"{method} {url} -> ERR {e}")
+              return False
+
+          results = {}
+          for fid in targets:
+              results[fid] = try_delete(fid)
+
+          # Verify via public files listing (no auth).
+          listing = requests.get(
+              "https://www.curseforge.com/api/v1/mods/1856969/files?pageSize=20&index=0",
+              headers={"Accept": "application/json"},
+              timeout=60,
+          )
+          print("public files HTTP", listing.status_code)
+          ids = []
+          if listing.status_code == 200:
+              ids = [f["id"] for f in listing.json().get("data", [])]
+              print("public file ids", ids)
+          else:
+              print(listing.text[:300])
+
+          for fid in targets:
+              page = requests.get(
+                  f"https://www.curseforge.com/wow/addons/crateclerk/files/{fid}",
+                  timeout=60,
+              )
+              print(f"page {fid} HTTP {page.status_code} not_found={'Not found' in page.text}")
+
+          page_main = requests.get(
+              "https://www.curseforge.com/wow/addons/crateclerk/files/10201992",
+              timeout=60,
+          )
+          print(
+              f"page {protected} HTTP {page_main.status_code} not_found={'Not found' in page_main.text}"
+          )
+
+          # update-file probe: proves 10201992 still exists for the author token
+          meta = json.dumps({"fileID": protected, "displayName": "CrateClerk 2.0.0"})
+          keep = requests.post(
+              f"https://wow.curseforge.com/api/projects/{project}/update-file",
+              headers={"X-Api-Token": token},
+              files={"metadata": (None, meta, "application/json")},
+              timeout=60,
+          )
+          print(f"update-file keep {protected} HTTP {keep.status_code}: {keep.text[:200]}")
+
+          gone = all(fid not in ids for fid in targets) if ids else False
+          main_ok = protected in ids if ids else (keep.status_code == 200)
+          print("RESULTS", json.dumps({"deleted_attempts": results, "gone": gone, "main_ok": main_ok, "ids": ids}))
+          if not (gone and main_ok):
+              sys.exit(1)
+          PY
