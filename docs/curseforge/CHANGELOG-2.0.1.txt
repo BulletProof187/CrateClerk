@@ -1,0 +1,6 @@
+2.0.1
+
+- Plan and Buy shows return on investment at the end of the summary, as RoI and a percent.
+- A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.
+- Various bug fixes.
+- Text clarification.
