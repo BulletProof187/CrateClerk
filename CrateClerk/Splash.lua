@@ -3,8 +3,15 @@ local ADDON, ns = ...
 
 local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 
--- One entry per release. Keep each list in sync with docs/curseforge/CHANGELOG-<version>.txt.
+-- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
+-- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.0.1"] = {
+        "Plan and Buy shows return on investment at the end of the summary, as RoI and a percent.",
+        "A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.",
+        "Various bug fixes.",
+        "Text clarification.",
+    },
     ["2.0.0"] = {
         "Craftsman's Writs are one-time now with rewards significantly improved - CrateClerk updated the values and tracks which writs you have completed.",
         "Plan and Buy skips finished writs and counts each unfinished writ once. Favor and Reputation look a little past your goal, then keep what you need; Everything profitable can build around a Budget.",
@@ -17,36 +24,6 @@ ns.SPLASH_NOTES = {
         "Text clarifications and updated tooltips.",
         "Improved performance.",
         "Various bug fixes.",
-    },
-    ["1.1.1"] = {
-        "The addon now shows its logo in the addon list.",
-        "New minimap button to open or close CrateClerk.",
-        "Corrected the Receipts evaluation logic.",
-    },
-    ["1.1.0"] = {
-        "Improved how CrateClerk remembers your skipped writs, completed writs and crate quests. Your existing settings carry over automatically.",
-        "Added the missing Leatherworking and Tailoring writs to the shopping list.",
-        "Filled Crates and Notarized Shipping Containers (stamped empty crates) now hand in automatically more reliably.",
-        "New \"Get from bank\" button in the plan window. Open your bank and click it to pull out the items you still need.",
-        "\"Buy items for writs\" now works when you already have another copy of a writ, for example after finishing the daily.",
-        "\"/clerk scan\" checks which writs you've turned in today and updates CrateClerk's records.",
-        "Made wording clearer in various places.",
-        "Revised the Shift-click and Ctrl-click functionality and reflected it in the tooltips.",
-        "Stamp receipt now picks the best-value empty crate you are holding (same ranking as the Crates Each column).",
-        "Plan and buy shows a warning when a live auction check looks unreliable (big list, short lots, or prices much higher than estimated), with a tip to enter smaller favor/rep goals.",
-        "Various bug fixes.",
-    },
-    ["1.0.0"] = {
-        "First release of the CrateClerk supply desk for WoW: Forever.",
-        "Crates, Writs, Receipts, and Plan and buy tabs, with Skip ticks, Clear skips, column sorting, and a live name filter on the first three tabs.",
-        "Active bottom tab uses a lighter face, gold label, and thicker gold underline.",
-        "Plan and buy: scrollable steps, overflow scrollbars, AH-open price refresh, and bank stock in Have as N* / bags+bank*.",
-        "Writ rows show item missing, ready to hand in, and turned in today; Alt-click marks turned in today; Ready: +N rep footer.",
-        "Prices: TradeSkillMaster, else Auctionator, else a saved native AH scan.",
-        "Shift-click: TSM Shopping under TSM; item link / AH search under Auctionator or native.",
-        "Fill crate and Stamp receipt; optional crate hand-in.",
-        "Plan and buy toward Favor or reputation; Buy items for writs (+dupes); Proceed/Buy under Auctionator/native.",
-        "Options scale slider; /clerk and /crateclerk.",
     },
 }
 
@@ -79,21 +56,10 @@ local function SplashVersionList()
     return list
 end
 
--- Newest notes entry that is not newer than the running addon.
--- After a release that entry is the top tab, and it starts selected.
+-- Top tab (newest notes). Opening the splash selects it.
 local function DefaultSplashVersion()
-    local cur = tostring(ns.ADDON_VERSION or "")
-    local best
-    for key in pairs(ns.SPLASH_NOTES) do
-        if not VersionNewer(key, cur) then
-            if not best or VersionNewer(key, best) then best = key end
-        end
-    end
-    if best then return best end
-    for key in pairs(ns.SPLASH_NOTES) do
-        if not best or VersionNewer(key, best) then best = key end
-    end
-    return best
+    local list = SplashVersionList()
+    return list[1]
 end
 
 local function HasSplashNotes(version)
@@ -154,32 +120,27 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs. A masked circle is the round cap; a rectangle of the
--- same color covers the right half of that circle and continues to the window,
--- so the visible left edge is a semicircle. The button is wider than the cap
--- and is anchored so that cap sits past the window's left edge.
-local TAB_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
-local TAB_W = 100
-local TAB_OVERLAP = 12
-local TAB_RIM = 2
+-- Left-edge version tabs, behind the news window. The face is the same 9-slice
+-- as the window (media/Border). Each corner slice is half the tab height, so the
+-- top-left and bottom-left corners meet and form the round left end. Edge slices
+-- run from that cap to the right, under the window. Idle tabs use the window's
+-- own colors; the active tab is that color, slightly brighter.
+local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
+local BORDER_U0, BORDER_U1, BORDER_U2, BORDER_U3 = 0, 7 / 16, 9 / 16, 1
+local TAB_W = 104
+local TAB_OVERLAP = 18
 local TAB_TOP = 38
 local TAB_BOTTOM_MARGIN = 20
-local TAB_FACE = {
-    active = {
-        rim = { 1, 0.84, 0.38, 1 },
-        fill = { 0.64, 0.46, 0.15, 1 },
-        text = { 1, 0.96, 0.80 },
-    },
-    hover = {
-        rim = { 0.72, 0.58, 0.28, 1 },
-        fill = { 0.30, 0.23, 0.12, 1 },
-        text = { 0.96, 0.90, 0.74 },
-    },
-    idle = {
-        rim = { 0.40, 0.32, 0.18, 1 },
-        fill = { 0.12, 0.10, 0.08, 1 },
-        text = { 0.86, 0.80, 0.66 },
-    },
+local TAB_FONT = 18
+local TAB_TINT = {
+    active = { 1.15, 1.15, 1.15 },
+    hover = { 1.06, 1.06, 1.06 },
+    idle = { 1, 1, 1 },
+}
+local TAB_TEXT = {
+    active = { 1, 1, 0.94 },
+    hover = { 1, 0.98, 0.91 },
+    idle = { 1, 0.965, 0.878 },
 }
 
 local function TabMetrics(count)
@@ -199,80 +160,83 @@ local function TabMetrics(count)
     end
     if height < 28 then height = 28 end
     if height > 56 then height = 56 end
+    if height % 2 == 1 then height = height - 1 end
     return height, gap
 end
 
-local function SolidCircle(parent, layer)
-    local tex = parent:CreateTexture(nil, layer, nil, 0)
-    tex:SetColorTexture(1, 1, 1, 1)
-    if tex.SetMask then
-        pcall(tex.SetMask, tex, TAB_MASK)
-    end
+local function BorderPiece(parent, coords)
+    local tex = parent:CreateTexture(nil, "BACKGROUND")
+    tex:SetTexture(BORDER_TEX)
+    if tex.SetHorizTile then tex:SetHorizTile(false) end
+    if tex.SetVertTile then tex:SetVertTile(false) end
+    tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+    tex:SetVertexColor(1, 1, 1)
     return tex
-end
-
-local function SolidRect(parent, layer)
-    local tex = parent:CreateTexture(nil, layer, nil, 1)
-    tex:SetColorTexture(1, 1, 1, 1)
-    return tex
-end
-
-local function TintTex(tex, color)
-    if tex and color then
-        tex:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
-    end
 end
 
 local function ApplyTabFace(btn, mode)
-    local face = TAB_FACE[mode] or TAB_FACE.idle
-    TintTex(btn.rimCap, face.rim)
-    TintTex(btn.rimBody, face.rim)
-    TintTex(btn.fillCap, face.fill)
-    TintTex(btn.fillBody, face.fill)
+    local tint = TAB_TINT[mode] or TAB_TINT.idle
+    local text = TAB_TEXT[mode] or TAB_TEXT.idle
+    local parts = btn.parts
+    if parts then
+        for i = 1, #parts do
+            parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
+        end
+    end
     if btn.label then
-        btn.label:SetTextColor(face.text[1], face.text[2], face.text[3], 1)
+        btn.label:SetTextColor(text[1], text[2], text[3], 1)
     end
 end
 
 local function BuildTabFace(btn, height)
-    local rimCap = SolidCircle(btn, "BACKGROUND")
-    rimCap:SetSize(height, height)
-    rimCap:SetPoint("LEFT", btn, "LEFT", 0, 0)
-    btn.rimCap = rimCap
-
-    -- Overlap the diameter by a pixel so the straight edge meets the circle.
-    local rimBody = SolidRect(btn, "BACKGROUND")
-    rimBody:SetPoint("TOPLEFT", btn, "TOPLEFT", height / 2 - 1, 0)
-    rimBody:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
-    btn.rimBody = rimBody
-
-    local inner = height - TAB_RIM * 2
-    local fillCap = SolidCircle(btn, "BORDER")
-    fillCap:SetSize(inner, inner)
-    fillCap:SetPoint("LEFT", btn, "LEFT", TAB_RIM, 0)
-    btn.fillCap = fillCap
-
-    local fillBody = SolidRect(btn, "BORDER")
-    fillBody:SetPoint("TOPLEFT", btn, "TOPLEFT", height / 2 - 1, -TAB_RIM)
-    fillBody:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, TAB_RIM)
-    btn.fillBody = fillBody
+    local cap = height / 2
+    local parts = {}
+    local function piece(coords)
+        local tex = BorderPiece(btn, coords)
+        parts[#parts + 1] = tex
+        return tex
+    end
+    -- Window corner slices, each half the tab, meeting as the round left end.
+    local tl = piece({ BORDER_U0, BORDER_U1, BORDER_U0, BORDER_U1 })
+    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+    tl:SetSize(cap, cap)
+    local bl = piece({ BORDER_U0, BORDER_U1, BORDER_U2, BORDER_U3 })
+    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+    bl:SetSize(cap, cap)
+    local top = piece({ BORDER_U1, BORDER_U2, BORDER_U0, BORDER_U1 })
+    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
+    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -(cap - 1))
+    local bottom = piece({ BORDER_U1, BORDER_U2, BORDER_U2, BORDER_U3 })
+    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 1)
+    bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
+    btn.parts = parts
 
     local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     label:SetJustifyH("CENTER")
     label:SetJustifyV("MIDDLE")
     label:SetWordWrap(false)
     local visibleW = TAB_W - TAB_OVERLAP
-    label:SetWidth(max(visibleW - 12, 24))
+    label:SetWidth(max(visibleW - 16, 24))
     label:SetPoint("CENTER", btn, "CENTER", (visibleW / 2) - (TAB_W / 2), 0)
-    local size = max(14, min(22, floor(height * 0.40)))
-    local file = "Fonts\\FRIZQT__.TTF"
     if ns.UseQuestFont then
-        ns.UseQuestFont(label, size)
-        local path = label:GetFont()
-        if path and path ~= "" then file = path end
+        ns.UseQuestFont(label, TAB_FONT)
+    else
+        label:SetFont("Fonts\\FRIZQT__.TTF", TAB_FONT, "")
     end
-    label:SetFont(file, size, "OUTLINE")
     btn.label = label
+end
+
+-- Window face stays above every tab. Newer tabs sit above older ones.
+local function StackSplashLayers(panel)
+    local win = panel.face
+    if not win then return end
+    local top = (panel:GetFrameLevel() or 0) + 40
+    win:SetFrameLevel(top)
+    local tabs = panel.versionTabs
+    if not tabs then return end
+    for i = 1, #tabs do
+        tabs[i]:SetFrameLevel(max(top - i, 1))
+    end
 end
 
 local function ShowVersion(panel, key)
@@ -316,15 +280,12 @@ local function BuildVersionTabs(panel)
     local versions = SplashVersionList()
     local height, gap = TabMetrics(#versions)
     local buttons = {}
-    local baseLevel = (panel:GetFrameLevel() or 0) + 20
     for i = 1, #versions do
         local key = versions[i]
         local btn = CreateFrame("Button", nil, panel)
         btn:SetSize(TAB_W, height)
         btn.version = key
         btn:RegisterForClicks("LeftButtonUp")
-        -- Newer releases are higher on the stack and paint above the one below.
-        btn:SetFrameLevel(baseLevel + (#versions - i))
         local y = -TAB_TOP - (i - 1) * (height + gap)
         btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
         BuildTabFace(btn, height)
@@ -347,36 +308,53 @@ local function BuildVersionTabs(panel)
     if panel.SetClampRectInsets then
         panel:SetClampRectInsets(-(TAB_W - TAB_OVERLAP), 0, 0, 0)
     end
+    StackSplashLayers(panel)
 end
 
 local function EnsureSplash()
     if frame then return frame end
-    frame = CreateFrame("Frame", "CrateClerkSplash", UIParent, "BasicFrameTemplateWithInset")
+    -- Holder stays empty so the window face can paint above the tabs.
+    frame = CreateFrame("Frame", "CrateClerkSplash", UIParent)
     frame:SetSize(SPLASH_W, SPLASH_H)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(20)
     frame:SetMovable(true)
     frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetClampedToScreen(true)
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
-    if frame.TitleText then
-        frame.TitleText:SetText("CrateClerk")
-        if ns.UseQuestFont then ns.UseQuestFont(frame.TitleText, 16) end
-    end
-    if ns.PaintBorder then ns.PaintBorder(frame) end
 
-    frame.heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local face = CreateFrame("Frame", "CrateClerkSplashWindow", frame, "BasicFrameTemplateWithInset")
+    face:SetAllPoints(frame)
+    face:SetFrameLevel(frame:GetFrameLevel() + 40)
+    face:SetMovable(false)
+    face:EnableMouse(true)
+    face:RegisterForDrag("LeftButton")
+    face:SetScript("OnDragStart", function() frame:StartMoving() end)
+    face:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    frame.face = face
+    if face.TitleText then
+        face.TitleText:SetText("CrateClerk")
+        if ns.UseQuestFont then ns.UseQuestFont(face.TitleText, 16) end
+    end
+    if ns.PaintBorder then ns.PaintBorder(face) end
+    local xclose = face.CloseButton
+    if not xclose and face.GetName and face:GetName() then
+        xclose = _G[face:GetName() .. "Close"]
+    end
+    if xclose then
+        xclose:SetScript("OnClick", function() frame:Hide() end)
+    end
+
+    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     frame.heading:SetPoint("TOPLEFT", 18, -36)
     frame.heading:SetPoint("TOPRIGHT", -18, -36)
     frame.heading:SetJustifyH("LEFT")
     if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
     -- Footer row (checkbox + Close) stays fixed; notes scroll above it.
-    local hide = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     hide:SetSize(22, 22)
     hide:SetPoint("BOTTOMLEFT", 14, 14)
     local hideLabel = hide:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -387,7 +365,7 @@ local function EnsureSplash()
     frame.hideBox = hide
     frame.hideLabel = hideLabel
 
-    local close = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOMRIGHT", -16, 14)
     close:SetText("Close")
@@ -401,11 +379,11 @@ local function EnsureSplash()
     frame.closeBtn = close
     hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
 
-    local hold = CreateFrame("Frame", nil, frame)
+    local hold = CreateFrame("Frame", nil, face)
     hold:SetPoint("TOPLEFT", frame.heading, "BOTTOMLEFT", 0, -10)
-    hold:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -46)
-    hold:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 18, FOOTER_H)
-    hold:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, FOOTER_H)
+    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -46)
+    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H)
+    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H)
     frame.scrollHold = hold
 
     local scroll = CreateFrame("ScrollFrame", "CrateClerkSplashScroll", hold, "UIPanelScrollFrameTemplate")
@@ -467,8 +445,12 @@ local function EnsureSplash()
     end)
     frame:HookScript("OnShow", function()
         if ns.ApplyScale then ns.ApplyScale() end
+        StackSplashLayers(frame)
         C_Timer.After(0, function()
-            if frame and frame:IsShown() then LayoutBody(frame) end
+            if frame and frame:IsShown() then
+                StackSplashLayers(frame)
+                LayoutBody(frame)
+            end
         end)
     end)
 
@@ -492,6 +474,7 @@ function ns.ShowSplash(force)
     panel.hideLabel:SetShown(panel.hideBox:IsShown())
     panel:Show()
     panel:Raise()
+    StackSplashLayers(panel)
     ShowVersion(panel, key)
 end
 
