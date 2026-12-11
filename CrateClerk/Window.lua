@@ -1278,10 +1278,13 @@ end
 local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
 
 -- Bottom tabs use the news-window border slices. Shorter than the old character
--- tabs, one shared width wide enough for the longest label. The top edge overlaps
--- the window border. Active face is a bit brighter with a gold label.
+-- tabs, one shared width wide enough for the longest label. They sit a little
+-- below the frame and draw behind it, the same way news tabs sit behind the
+-- splash. The top still tucks under the window border. Active face is a bit
+-- brighter with a gold label.
 local MAIN_TAB_H = 36
 local MAIN_TAB_OVERLAP = 12
+local MAIN_TAB_DROP = 8
 local MAIN_TAB_EDGE = 14
 local MAIN_TAB_BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
 
@@ -1333,14 +1336,27 @@ local function MainTabWidth()
     return math.ceil(textW + MAIN_TAB_EDGE * 2 + 18)
 end
 
+local function StackMainTabs(frame)
+    local host = frame and frame.tabHost
+    if not host then return end
+    local level = frame:GetFrameLevel() or 1
+    host:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
+    host:SetFrameLevel(max(level - 8, 0))
+    host:SetScale(frame:GetScale() or 1)
+end
+
 local function PaintTabs(frame)
     if not (frame and frame.tabs) then return end
     local selected = PAGE_INDEX[ns.db and ns.db.page or "crates"] or 1
     local width = frame.mainTabWidth or MainTabWidth()
     frame.mainTabWidth = width
+    StackMainTabs(frame)
     for i, tab in ipairs(frame.tabs) do
         BuildMainTabFace(tab)
         tab:SetSize(width, MAIN_TAB_H)
+        if frame.tabHost then
+            tab:SetFrameLevel((frame.tabHost:GetFrameLevel() or 1) + i)
+        end
         local regions = { tab:GetRegions() }
         for n = 1, #regions do
             local region = regions[n]
@@ -1636,6 +1652,9 @@ function ns.BuildWindow()
         if self.options and self.options:IsShown() then PlaceOptions(self.options) end
     end)
     frame:SetClampedToScreen(true)
+    frame:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    -- Room below the frame so the lower tabs stay on screen.
+    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - (MAIN_TAB_OVERLAP - MAIN_TAB_DROP)))
     tinsert(UISpecialFrames, "CrateClerkFrame")
     if frame.TitleText then
         frame.TitleText:SetText("CrateClerk")
@@ -2007,12 +2026,16 @@ function ns.BuildWindow()
 
     frame.tabs = {}
     frame.numTabs = 4
+    local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
+    tabHost:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
+    tabHost:SetFrameLevel(max((frame:GetFrameLevel() or 1) - 8, 0))
+    frame.tabHost = tabHost
     local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
     local keys = { "crates", "writs", "receipts", "plan" }
     for i = 1, 4 do
-        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, frame, "CharacterFrameTabButtonTemplate")
+        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
-            tab = CreateFrame("Button", "CrateClerkTab" .. i, frame, "PanelTabButtonTemplate")
+            tab = CreateFrame("Button", "CrateClerkTab" .. i, tabHost, "PanelTabButtonTemplate")
         end
         tab:SetID(i)
         tab.page = keys[i]
@@ -2027,7 +2050,7 @@ function ns.BuildWindow()
         end)
         if i == 1 then
             frame.mainTabWidth = MainTabWidth()
-            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP)
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP - MAIN_TAB_DROP)
         else
             tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", 4, 0)
         end
@@ -2043,4 +2066,14 @@ function ns.BuildWindow()
     ns.frame = frame
     ns.ApplyScale()
     frame:Hide()
+end
+
+do
+    local apply = ns.ApplyScale
+    function ns.ApplyScale(...)
+        apply(...)
+        if ns.frame and ns.frame.tabHost then
+            StackMainTabs(ns.frame)
+        end
+    end
 end
