@@ -1335,8 +1335,8 @@ local function MainTabWidth()
     if probe.SetText then probe:SetText("") end
     -- GetStringWidth is often 0 before the first paint. "Plan and buy" at 12px
     -- needs the higher floor, plus room inside the corner curves.
-    if textW < 100 then textW = 112 end
-    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 28)
+    if textW < 100 then textW = 108 end
+    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 16)
 end
 
 local function StackMainTabs(frame)
