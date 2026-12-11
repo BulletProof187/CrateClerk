@@ -569,10 +569,11 @@ local function AddWritPriceDoubleLine(tip, order)
     local copper = writID and ns.PriceOf and ns.PriceOf(writID) or nil
     local right = (copper and copper > 0 and ns.Coins and ns.Coins(copper)) or ""
     tip:AddDoubleLine(tostring(link), right, 1, 0.92, 0.45, 1, 1, 1)
-    -- Show net reward: same text as Writs-sheet tip (ScoreWrit sum = coin − writ − mats).
+    -- Net reward: same money text as the writ tip. One missing price says the writ
+    -- was not found (ahGapItem); both missing uses the shared "neither" line.
     if ns.db and ns.db.tipReward and ns.ScoreWrit and ns.NetRewardText then
         local row = ns.ScoreWrit(order)
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum), 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGapItem), 1, 0.82, 0, 1, 1, 1)
     end
 end
 

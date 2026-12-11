@@ -293,7 +293,7 @@ local function AddWritTip(tip, row, fromItem)
     -- Money = Writs Net profit (coin − writ − materials). Signed Coins(..., asProfit).
     -- Show for every writ tip when reward is on (incomplete and completed).
     if reward then
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum), 1, 0.82, 0, 1, 1, 1)
+        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGap), 1, 0.82, 0, 1, 1, 1)
     end
     local writCost = row.writID and ns.Coins(row.writ) or "|cff808080writ not found yet|r"
     local itemCost = row.materials and ns.Coins(row.materials) or "|cff808080no price|r"
@@ -1277,40 +1277,119 @@ end
 
 local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
 
+-- Bottom tabs use the news-window border slices. Shorter than the old character
+-- tabs, one shared width wide enough for the longest label. They sit a little
+-- below the frame and draw behind it, the same way news tabs sit behind the
+-- splash. The top still tucks under the window border. Active face is a bit
+-- brighter with a gold label.
+local MAIN_TAB_H = 36
+local MAIN_TAB_OVERLAP = 12
+local MAIN_TAB_DROP = 8
+local MAIN_TAB_GAP = -10
+local MAIN_TAB_EDGE = 14
+local MAIN_TAB_BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
+
+local function BuildMainTabFace(tab)
+    if tab.clerkFace then return end
+    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
+    local parts = {}
+    local function piece(coords)
+        local tex = tab:CreateTexture(nil, "BACKGROUND")
+        tex:SetTexture(MAIN_TAB_BORDER)
+        if tex.SetHorizTile then tex:SetHorizTile(false) end
+        if tex.SetVertTile then tex:SetVertTile(false) end
+        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+        tex:SetVertexColor(1, 1, 1)
+        tex.clerkTab = true
+        parts[#parts + 1] = tex
+        return tex
+    end
+    local bl = piece({ u0, u1, u2, u3 })
+    bl:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+    bl:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
+    local br = piece({ u2, u3, u2, u3 })
+    br:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+    br:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
+    local bottom = piece({ u1, u2, u2, u3 })
+    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
+    local left = piece({ u0, u1, u1, u2 })
+    left:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
+    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
+    local right = piece({ u2, u3, u1, u2 })
+    right:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
+    right:SetPoint("BOTTOMLEFT", br, "TOPLEFT", 0, 0)
+    local center = piece({ u1, u2, u1, u2 })
+    center:SetPoint("TOPLEFT", tab, "TOPLEFT", MAIN_TAB_EDGE, 0)
+    center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT", 0, 0)
+    tab.clerkParts = parts
+    tab.clerkFace = true
+end
+
+local function MainTabWidth()
+    local probe = UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    ns.UseQuestFont(probe, 12)
+    probe:SetText("Plan and buy")
+    local textW = probe:GetStringWidth() or 0
+    probe:Hide()
+    if probe.SetText then probe:SetText("") end
+    -- GetStringWidth is often 0 before the first paint. "Plan and buy" at 12px
+    -- needs the higher floor, plus room inside the corner curves.
+    if textW < 100 then textW = 108 end
+    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 16)
+end
+
+local function StackMainTabs(frame)
+    local host = frame and frame.tabHost
+    if not host then return end
+    local level = frame:GetFrameLevel() or 1
+    host:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
+    host:SetFrameLevel(math.max(level - 8, 0))
+    host:SetScale(frame:GetScale() or 1)
+end
+
 local function PaintTabs(frame)
     if not (frame and frame.tabs) then return end
     local selected = PAGE_INDEX[ns.db and ns.db.page or "crates"] or 1
+    local width = frame.mainTabWidth or MainTabWidth()
+    frame.mainTabWidth = width
+    StackMainTabs(frame)
     for i, tab in ipairs(frame.tabs) do
+        BuildMainTabFace(tab)
+        tab:SetSize(width, MAIN_TAB_H)
+        if frame.tabHost then
+            tab:SetFrameLevel((frame.tabHost:GetFrameLevel() or 1) + i)
+        end
         local regions = { tab:GetRegions() }
         for n = 1, #regions do
             local region = regions[n]
-            if region.GetObjectType and region:GetObjectType() == "Texture" then
-                if region ~= tab.sheet and region ~= tab.rule then region:Hide() end
+            if region.GetObjectType and region:GetObjectType() == "Texture" and not region.clerkTab then
+                region:Hide()
             end
         end
-        if not tab.sheet then
-            tab.sheet = tab:CreateTexture(nil, "BACKGROUND")
-            tab.sheet:SetPoint("TOPLEFT", 4, 0)
-            tab.sheet:SetPoint("BOTTOMRIGHT", -4, 2)
-            tab.rule = tab:CreateTexture(nil, "BORDER")
-            tab.rule:SetPoint("BOTTOMLEFT", tab.sheet, "BOTTOMLEFT", 0, 0)
-            tab.rule:SetPoint("BOTTOMRIGHT", tab.sheet, "BOTTOMRIGHT", 0, 0)
-            tab.rule:SetColorTexture(0.77, 0.63, 0.35, 1)
+        local active = i == selected
+        local tint = active and 1.4 or 1
+        local parts = tab.clerkParts
+        if parts then
+            for n = 1, #parts do
+                parts[n]:SetVertexColor(tint, tint, tint, 1)
+                parts[n]:Show()
+            end
         end
         local text = tab.GetFontString and tab:GetFontString()
-        ns.UseQuestFont(text, 11)
-        if i == selected then
-            -- Lighter face + gold label + thicker gold underline.
-            tab.sheet:SetColorTexture(0.110, 0.114, 0.149, 1)
-            tab.rule:SetHeight(3)
-            tab.rule:Show()
-            if text then text:SetTextColor(1, 0.82, 0) end
-        else
-            tab.sheet:SetColorTexture(0.047, 0.047, 0.063, 1)
-            tab.rule:Hide()
-            if text then text:SetTextColor(0.55, 0.55, 0.60) end
+        if text then
+            text:ClearAllPoints()
+            text:SetPoint("CENTER", tab, "CENTER", 0, 1)
+            text:SetWidth(math.max(width - MAIN_TAB_EDGE * 2 - 12, 24))
+            text:SetWordWrap(false)
+            text:SetJustifyH("CENTER")
+            ns.UseQuestFont(text, 12)
+            if active then
+                text:SetTextColor(1, 0.82, 0)
+            else
+                text:SetTextColor(1, 0.965, 0.878)
+            end
         end
-        tab.sheet:Show()
     end
 end
 
@@ -1579,6 +1658,9 @@ function ns.BuildWindow()
         if self.options and self.options:IsShown() then PlaceOptions(self.options) end
     end)
     frame:SetClampedToScreen(true)
+    frame:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    -- Room below the frame so the lower tabs stay on screen.
+    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - (MAIN_TAB_OVERLAP - MAIN_TAB_DROP)))
     tinsert(UISpecialFrames, "CrateClerkFrame")
     if frame.TitleText then
         frame.TitleText:SetText("CrateClerk")
@@ -1950,19 +2032,23 @@ function ns.BuildWindow()
 
     frame.tabs = {}
     frame.numTabs = 4
+    local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
+    tabHost:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
+    tabHost:SetFrameLevel(math.max((frame:GetFrameLevel() or 1) - 8, 0))
+    tabHost:Hide()
+    frame.tabHost = tabHost
     local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
     local keys = { "crates", "writs", "receipts", "plan" }
     for i = 1, 4 do
-        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, frame, "CharacterFrameTabButtonTemplate")
+        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
-            tab = CreateFrame("Button", "CrateClerkTab" .. i, frame, "PanelTabButtonTemplate")
+            tab = CreateFrame("Button", "CrateClerkTab" .. i, tabHost, "PanelTabButtonTemplate")
         end
         tab:SetID(i)
         tab.page = keys[i]
         tab:SetText(names[i])
         local tabText = tab.GetFontString and tab:GetFontString()
-        ns.UseQuestFont(tabText, 11)
-        if PanelTemplates_TabResize then PanelTemplates_TabResize(tab, 0) end
+        ns.UseQuestFont(tabText, 12)
         local index = i
         tab:SetScript("OnClick", function(self)
             ns.db.page = self.page
@@ -1970,19 +2056,37 @@ function ns.BuildWindow()
             ns.Refresh()
         end)
         if i == 1 then
-            tab:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 16, -22)
+            frame.mainTabWidth = MainTabWidth()
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP - MAIN_TAB_DROP)
         else
-            tab:SetPoint("LEFT", frame.tabs[i - 1], "RIGHT", -16, 0)
+            tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", MAIN_TAB_GAP, 0)
         end
+        tab:SetSize(frame.mainTabWidth, MAIN_TAB_H)
         frame.tabs[i] = tab
     end
     if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, 4) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, 1) end
     PaintTabs(frame)
 
-    frame:SetScript("OnShow", ns.Refresh)
-    frame:SetScript("OnHide", function() frame.options:Hide() end)
+    frame:SetScript("OnShow", function(self)
+        if self.tabHost then self.tabHost:Show() end
+        ns.Refresh()
+    end)
+    frame:SetScript("OnHide", function(self)
+        if self.options then self.options:Hide() end
+        if self.tabHost then self.tabHost:Hide() end
+    end)
     ns.frame = frame
     ns.ApplyScale()
     frame:Hide()
+end
+
+do
+    local apply = ns.ApplyScale
+    function ns.ApplyScale(...)
+        apply(...)
+        if ns.frame and ns.frame.tabHost then
+            StackMainTabs(ns.frame)
+        end
+    end
 end

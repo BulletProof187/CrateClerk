@@ -1,11 +1,19 @@
--- Post-release splash with plain-language notes (same text as CurseForge for x.y bumps).
+-- Post-release splash with plain-language notes (same text as CurseForge; no footer version).
 local ADDON, ns = ...
 
-local max, min, abs = math.max, math.min, math.abs
+local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 
--- Keep in sync with docs/curseforge/CHANGELOG-2.0.0.txt (no jargon; no footer version).
+-- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
+-- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
-    ["2.0"] = {
+    ["2.0.1"] = {
+        "Plan and Buy shows return on investment at the end of the summary, as RoI and a percent.",
+        "A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.",
+        "Corrected the budget logic. Now \"Build list\" will attempt to build the list closer to the budget cap.",
+        "Various bug fixes.",
+        "Text clarification and visual tweaks.",
+    },
+    ["2.0.0"] = {
         "Craftsman's Writs are one-time now with rewards significantly improved - CrateClerk updated the values and tracks which writs you have completed.",
         "Plan and Buy skips finished writs and counts each unfinished writ once. Favor and Reputation look a little past your goal, then keep what you need; Everything profitable can build around a Budget.",
         "Plan and Buy shows Real net next to Estimate, and a Rep total when the list includes reputation.",
@@ -25,18 +33,49 @@ local SPLASH_W, SPLASH_H = 504, 408
 local FOOTER_H = 44
 local SCROLL_W = 18
 
-local function NotesFor(version)
-    local key = ns.VersionXYLabel and ns.VersionXYLabel(version) or nil
-    if key and ns.SPLASH_NOTES[key] then return ns.SPLASH_NOTES[key], key end
-    -- Fall back to current addon's xy notes.
-    local cur = ns.VersionXYLabel and ns.VersionXYLabel(ns.ADDON_VERSION)
-    return cur and ns.SPLASH_NOTES[cur], cur
+local function VersionTuple(version)
+    local text = tostring(version or "")
+    local x, y, z = text:match("^(%d+)%.(%d+)%.?(%d*)")
+    return tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0
+end
+
+-- True when a is strictly newer than b (x, then y, then z).
+local function VersionNewer(a, b)
+    local ax, ay, az = VersionTuple(a)
+    local bx, by, bz = VersionTuple(b)
+    if ax ~= bx then return ax > bx end
+    if ay ~= by then return ay > by end
+    return az > bz
+end
+
+local function SplashVersionList()
+    local list = {}
+    for key in pairs(ns.SPLASH_NOTES) do
+        list[#list + 1] = key
+    end
+    table.sort(list, VersionNewer)
+    return list
+end
+
+-- Top tab (newest notes). Opening the splash selects it.
+local function DefaultSplashVersion()
+    local list = SplashVersionList()
+    return list[1]
+end
+
+local function HasSplashNotes(version)
+    local xy = ns.VersionXYLabel and ns.VersionXYLabel(version)
+    if not xy then return false end
+    for key in pairs(ns.SPLASH_NOTES) do
+        if ns.VersionXYLabel(key) == xy then return true end
+    end
+    return false
 end
 
 function ns.ShouldShowSplash()
     if not ns.db then return false end
     local cur = ns.VersionXYLabel and ns.VersionXYLabel(ns.ADDON_VERSION)
-    if not cur or not ns.SPLASH_NOTES[cur] then return false end
+    if not cur or not HasSplashNotes(cur) then return false end
     local hide = ns.db.splashHideUntil
     if type(hide) ~= "string" or hide == "" then return true end
     local cx, cy = ns.VersionXY(ns.ADDON_VERSION)
@@ -82,34 +121,273 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
+-- Left-edge version tabs. Corners and edges are the news window's 14px
+-- Border.tga slices. Every tab is behind that window; the inner edge still
+-- overlaps its border. The active tab is a bit brighter, with a gold label.
+local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
+local EDGE = 14
+local TAB_W = 112
+local TAB_OVERLAP = 12
+local TAB_TOP = 38
+local TAB_BOTTOM_MARGIN = 20
+local TAB_FONT = 18
+local TAB_TINT = {
+    active = { 1.4, 1.4, 1.4 },
+    hover = { 1.06, 1.06, 1.06 },
+    idle = { 1, 1, 1 },
+}
+local TAB_TEXT = {
+    active = { 1, 0.82, 0 },
+    hover = { 1, 0.98, 0.91 },
+    idle = { 1, 0.965, 0.878 },
+}
+
+local function TabMetrics(count)
+    count = max(count, 1)
+    local avail = SPLASH_H - TAB_TOP - TAB_BOTTOM_MARGIN
+    local gap = 4
+    local height = 48
+    local function needed(h, spacing)
+        return count * h + (count - 1) * spacing
+    end
+    if needed(height, gap) > avail then
+        height = floor((avail - (count - 1) * gap) / count)
+    end
+    if height < 36 then
+        gap = 0
+        height = floor(avail / count)
+    end
+    if height < 28 then height = 28 end
+    if height > 48 then height = 48 end
+    if height % 2 == 1 then height = height - 1 end
+    return height, gap
+end
+
+local function BorderPiece(parent, coords, layer, sub)
+    local tex = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+    tex:SetTexture(BORDER_TEX)
+    if tex.SetHorizTile then tex:SetHorizTile(false) end
+    if tex.SetVertTile then tex:SetVertTile(false) end
+    tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+    tex:SetVertexColor(1, 1, 1)
+    return tex
+end
+
+local function TintParts(parts, tint)
+    if not parts or not tint then return end
+    for i = 1, #parts do
+        parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
+    end
+end
+
+local function ApplyTabFace(btn, mode)
+    local tint = TAB_TINT[mode] or TAB_TINT.idle
+    local text = TAB_TEXT[mode] or TAB_TEXT.idle
+    TintParts(btn.parts, tint)
+    TintParts(btn.lipParts, tint)
+    if btn.label then
+        btn.label:SetTextColor(text[1], text[2], text[3], 1)
+    end
+end
+
+local function BuildTabFace(btn, height, withLabel)
+    local parts = {}
+    local function piece(coords, layer, sub)
+        local tex = BorderPiece(btn, coords, layer, sub)
+        parts[#parts + 1] = tex
+        return tex
+    end
+    -- Same 9-slice corners as the news window (14px Border.tga tiles).
+    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
+    local tl = piece({ u0, u1, u0, u1 }, "BACKGROUND", 1)
+    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+    tl:SetSize(EDGE, EDGE)
+    local bl = piece({ u0, u1, u2, u3 }, "BACKGROUND", 1)
+    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+    bl:SetSize(EDGE, EDGE)
+    local left = piece({ u0, u1, u1, u2 }, "BACKGROUND", 0)
+    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
+    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
+    local top = piece({ u1, u2, u0, u1 }, "BACKGROUND", 1)
+    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
+    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -EDGE)
+    local bottom = piece({ u1, u2, u2, u3 }, "BACKGROUND", 1)
+    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
+    local center = piece({ u1, u2, u1, u2 }, "BACKGROUND", 0)
+    center:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
+    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE)
+    btn.parts = parts
+    if withLabel == false then return end
+
+    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    label:SetJustifyH("CENTER")
+    label:SetJustifyV("MIDDLE")
+    label:SetWordWrap(false)
+    local textLeft = EDGE + 4
+    local textRight = (TAB_W - TAB_OVERLAP) - 6
+    label:SetWidth(max(textRight - textLeft, 24))
+    label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
+    if ns.UseQuestFont then
+        ns.UseQuestFont(label, TAB_FONT)
+    else
+        label:SetFont("Fonts\\FRIZQT__.TTF", TAB_FONT, "")
+    end
+    btn.label = label
+end
+
+-- Every tab, including the active one, stays behind the news window. The overlap
+-- still tucks under the border so there is no gap.
+local function StackSplashLayers(panel)
+    local win = panel.face
+    if not win then return end
+    local base = (panel:GetFrameLevel() or 0) + 20
+    win:SetFrameLevel(base)
+    local tabs = panel.versionTabs
+    if not tabs then return end
+    for i = 1, #tabs do
+        local btn = tabs[i]
+        local level = max(base - 8 - i, 1)
+        btn:SetFrameLevel(level)
+        if btn.lip then
+            btn.lip:Hide()
+            btn.lip:SetFrameLevel(level)
+            if btn.lipMirror then btn.lipMirror:SetFrameLevel(level) end
+        end
+    end
+end
+
+local function ShowVersion(panel, key)
+    local notes = key and ns.SPLASH_NOTES[key]
+    if not notes then return end
+    panel.activeVersion = key
+    if panel.heading then
+        -- Version number stays on the left tab. The note list does not repeat it.
+        panel.heading:SetText("What's new")
+    end
+    local lines = {}
+    for i = 1, #notes do
+        lines[#lines + 1] = "• " .. notes[i]
+    end
+    if panel.body then
+        panel.body:SetText(table.concat(lines, "\n\n"))
+    end
+    local tabs = panel.versionTabs
+    if tabs then
+        for i = 1, #tabs do
+            local btn = tabs[i]
+            local mode = "idle"
+            if btn.version == key then
+                mode = "active"
+            elseif btn.IsMouseOver and btn:IsMouseOver() then
+                mode = "hover"
+            end
+            ApplyTabFace(btn, mode)
+        end
+    end
+    StackSplashLayers(panel)
+    if panel.scroll then
+        panel.scroll:SetVerticalScroll(0)
+        if panel.scrollBar then panel.scrollBar:SetValue(0) end
+    end
+    LayoutBody(panel)
+    C_Timer.After(0, function()
+        if panel:IsShown() then LayoutBody(panel) end
+    end)
+end
+
+local function BuildVersionTabs(panel)
+    local versions = SplashVersionList()
+    local height, gap = TabMetrics(#versions)
+    local buttons = {}
+    for i = 1, #versions do
+        local key = versions[i]
+        local btn = CreateFrame("Button", nil, panel)
+        btn:SetSize(TAB_W, height)
+        btn.version = key
+        btn:RegisterForClicks("LeftButtonUp")
+        local y = -TAB_TOP - (i - 1) * (height + gap)
+        btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
+        BuildTabFace(btn, height, true)
+        btn.label:SetText(key)
+        local lip = CreateFrame("Frame", nil, panel)
+        lip:SetSize(TAB_OVERLAP + 2, height)
+        lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
+        lip:EnableMouse(false)
+        if lip.SetClipsChildren then lip:SetClipsChildren(true) end
+        local mirror = CreateFrame("Frame", nil, lip)
+        mirror:SetSize(TAB_W, height)
+        mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
+        mirror:EnableMouse(false)
+        BuildTabFace(mirror, height, false)
+        btn.lip = lip
+        btn.lipMirror = mirror
+        btn.lipParts = mirror.parts
+        ApplyTabFace(btn, "idle")
+        btn:SetScript("OnClick", function(self)
+            ShowVersion(panel, self.version)
+        end)
+        btn:SetScript("OnEnter", function(self)
+            if panel.activeVersion ~= self.version then
+                ApplyTabFace(self, "hover")
+            end
+        end)
+        btn:SetScript("OnLeave", function(self)
+            ApplyTabFace(self, panel.activeVersion == self.version and "active" or "idle")
+        end)
+        buttons[#buttons + 1] = btn
+    end
+    panel.versionTabs = buttons
+    if panel.SetClampRectInsets then
+        panel:SetClampRectInsets(-(TAB_W - TAB_OVERLAP), 0, 0, 0)
+    end
+    StackSplashLayers(panel)
+end
+
 local function EnsureSplash()
     if frame then return frame end
-    frame = CreateFrame("Frame", "CrateClerkSplash", UIParent, "BasicFrameTemplateWithInset")
+    -- Holder stays empty so the window face can paint above the tabs.
+    frame = CreateFrame("Frame", "CrateClerkSplash", UIParent)
     frame:SetSize(SPLASH_W, SPLASH_H)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(20)
     frame:SetMovable(true)
     frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetClampedToScreen(true)
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
-    if frame.TitleText then
-        frame.TitleText:SetText("CrateClerk")
-        if ns.UseQuestFont then ns.UseQuestFont(frame.TitleText, 16) end
-    end
-    if ns.PaintBorder then ns.PaintBorder(frame) end
 
-    frame.heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local face = CreateFrame("Frame", "CrateClerkSplashWindow", frame, "BasicFrameTemplateWithInset")
+    face:SetAllPoints(frame)
+    face:SetFrameLevel(frame:GetFrameLevel() + 40)
+    face:SetMovable(false)
+    face:EnableMouse(true)
+    face:RegisterForDrag("LeftButton")
+    face:SetScript("OnDragStart", function() frame:StartMoving() end)
+    face:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    frame.face = face
+    if face.TitleText then
+        face.TitleText:SetText("CrateClerk")
+        if ns.UseQuestFont then ns.UseQuestFont(face.TitleText, 16) end
+    end
+    if ns.PaintBorder then ns.PaintBorder(face) end
+    local xclose = face.CloseButton
+    if not xclose and face.GetName and face:GetName() then
+        xclose = _G[face:GetName() .. "Close"]
+    end
+    if xclose then
+        xclose:SetScript("OnClick", function() frame:Hide() end)
+    end
+
+    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     frame.heading:SetPoint("TOPLEFT", 18, -36)
     frame.heading:SetPoint("TOPRIGHT", -18, -36)
     frame.heading:SetJustifyH("LEFT")
     if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
     -- Footer row (checkbox + Close) stays fixed; notes scroll above it.
-    local hide = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     hide:SetSize(22, 22)
     hide:SetPoint("BOTTOMLEFT", 14, 14)
     local hideLabel = hide:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -120,7 +398,7 @@ local function EnsureSplash()
     frame.hideBox = hide
     frame.hideLabel = hideLabel
 
-    local close = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOMRIGHT", -16, 14)
     close:SetText("Close")
@@ -134,11 +412,11 @@ local function EnsureSplash()
     frame.closeBtn = close
     hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
 
-    local hold = CreateFrame("Frame", nil, frame)
+    local hold = CreateFrame("Frame", nil, face)
     hold:SetPoint("TOPLEFT", frame.heading, "BOTTOMLEFT", 0, -10)
-    hold:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -46)
-    hold:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 18, FOOTER_H)
-    hold:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, FOOTER_H)
+    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -46)
+    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H)
+    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H)
     frame.scrollHold = hold
 
     local scroll = CreateFrame("ScrollFrame", "CrateClerkSplashScroll", hold, "UIPanelScrollFrameTemplate")
@@ -200,44 +478,37 @@ local function EnsureSplash()
     end)
     frame:HookScript("OnShow", function()
         if ns.ApplyScale then ns.ApplyScale() end
+        StackSplashLayers(frame)
         C_Timer.After(0, function()
-            if frame and frame:IsShown() then LayoutBody(frame) end
+            if frame and frame:IsShown() then
+                StackSplashLayers(frame)
+                LayoutBody(frame)
+            end
         end)
     end)
 
+    BuildVersionTabs(frame)
     return frame
 end
 
 function ns.ShowSplash(force)
     if not ns.db then return end
     if not force and not ns.ShouldShowSplash() then return end
-    local notes, key = NotesFor(ns.ADDON_VERSION)
-    if not notes then
+    local key = DefaultSplashVersion()
+    if not key or not ns.SPLASH_NOTES[key] then
         ns.Say("No release notes for this version.")
         return
     end
     local panel = EnsureSplash()
     if ns.ApplyScale then ns.ApplyScale() end
-    panel.heading:SetText("What's new in " .. tostring(key))
-    local lines = {}
-    for i, line in ipairs(notes) do
-        lines[#lines + 1] = "• " .. line
-    end
-    panel.body:SetText(table.concat(lines, "\n\n"))
     panel.hideBox:SetChecked(false)
     -- Only offer dismiss when this is an automatic significant-update show.
     panel.hideBox:SetShown(not force or ns.ShouldShowSplash())
     panel.hideLabel:SetShown(panel.hideBox:IsShown())
-    if panel.scroll then
-        panel.scroll:SetVerticalScroll(0)
-        if panel.scrollBar then panel.scrollBar:SetValue(0) end
-    end
     panel:Show()
     panel:Raise()
-    LayoutBody(panel)
-    C_Timer.After(0, function()
-        if panel:IsShown() then LayoutBody(panel) end
-    end)
+    StackSplashLayers(panel)
+    ShowVersion(panel, key)
 end
 
 function ns.ShowNews()
