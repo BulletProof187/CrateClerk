@@ -262,7 +262,8 @@ local function ShowVersion(panel, key)
     if not notes then return end
     panel.activeVersion = key
     if panel.heading then
-        panel.heading:SetText("What's new in " .. tostring(key))
+        -- Version number stays on the left tab. The note list does not repeat it.
+        panel.heading:SetText("What's new")
     end
     local lines = {}
     for i = 1, #notes do

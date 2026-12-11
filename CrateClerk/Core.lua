@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local floor, format = math.floor, string.format
 
 -- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
-ns.ADDON_VERSION = "2.0.0"
+ns.ADDON_VERSION = "2.0.1"
 
 -- Major.minor for splash / "significant update" gating (patch z ignored).
 function ns.VersionXY(version)
@@ -257,11 +257,15 @@ function ns.Coins(copper, onSheet, asProfit)
 end
 
 -- "{qty} {unit}" ± profit-signed money (Writs Net reward / material tip lines).
--- profit nil → qty/unit only (prices missing). Explicit "+" when profit > 0.
-function ns.NetRewardText(qty, unit, profit)
+-- profit nil → qty/unit only, plus an optional missing-AH note (writ tips).
+-- Explicit "+" when profit > 0. A note is ignored when profit is present.
+function ns.NetRewardText(qty, unit, profit, gap)
     qty = qty or "?"
     unit = unit or "rep"
     if profit == nil then
+        if gap and gap ~= "" then
+            return format("%s %s, %s", qty, unit, gap)
+        end
         return format("%s %s", qty, unit)
     end
     local money = ns.Coins(profit, nil, true)
@@ -728,6 +732,22 @@ function ns.ScoreWrit(order)
         -- Net profit (column): coin − writ − materials. Cost per rep stays cost-signed.
         row.sum = coin - spent
         row.each = (spent - coin) / row.rep
+    end
+    -- PriceOf already drops 0. Both priced leaves these nil so the money line stays.
+    -- Writ tips (ahGap) name the missing side. Required-item tips (ahGapItem) say the
+    -- writ is missing unless both prices are missing.
+    local writPriced = row.writ and row.writ > 0
+    local itemPriced = row.unit and row.unit > 0
+    if not writPriced and not itemPriced then
+        row.ahGap = "neither writ or item found on AH"
+        row.ahGapItem = row.ahGap
+    elseif not writPriced or not itemPriced then
+        if not itemPriced then
+            row.ahGap = "no item found on AH"
+        else
+            row.ahGap = "no writ found on AH"
+        end
+        row.ahGapItem = "no writ found on AH"
     end
     local skipKey = ns.WritKey(order)
     if skipKey and ns.IsSkipped("writs", skipKey) then

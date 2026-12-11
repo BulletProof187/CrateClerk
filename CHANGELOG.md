@@ -1,5 +1,30 @@
 ﻿# Changelog
 
+## 2.0.1
+
+Released 2026-12-12.
+
+### Features
+- Plan and buy footer appends **RoI: N%** after Real net profit / Real net loss (`Planner.lua` `RoISuffix`). N is `realNetTotal / realNetCost × 100`, nearest whole percent (half away from zero). Omitted when the net or the subtracted cost is missing, or the cost is 0. `realNetCost` is the spent copper subtracted to produce Real net (`ns.ComputePlanRealNets`).
+
+### Changes
+- News splash (`Splash.lua`, `/clerk news`): left-edge version tabs, newest on top, only **2.0.1** and **2.0.0**. The tab label is the version. The heading is **What's new** and the bullets do not repeat the version number. Bullets match `docs/curseforge/CHANGELOG-2.0.1.txt` (CurseForge keeps the `2.0.1` heading). Tabs use the news window's 14px `Border.tga` slices, stay behind the window including the selected tab, and overlap that border. The selected tab is brighter with a gold version number.
+- Main window bottom tabs (`Window.lua`): the same border slices, one shared size wide enough for "Plan and buy" and shorter than the old character tabs, drawn behind the frame, shown only while the window is open. The open tab is brighter with a gold label.
+
+### Bug fixes
+- Everything profitable **Build list** no longer treats Estimate as the spend cap. The first pass uses Estimate only to choose the opening rows and which later writs to query (`ProbeWrit`: a writ whose own cost is within budget×1.20 is scanned even when it does not fit the pre-scan Estimate). After the auction check, the list rebuilds on live prices (`livePricesOnly`) and keeps adding the next fully priced profitable writ while **Listed now** stays ≤ the stated budget (`PreviewListed`). A missing live price skips that writ and the fill continues. Blank budget is still no cap (`ns.PlanProfit`).
+- A writ or its delivery item with no positive auction price is a display-only pair (`AddGapLine` / `CommitGapWrit`): the missing side is **Not found** and the priced side is **Excluded** (`priceGap`, `gap`). Those lines are not in `byID`, buy quantity is 0, and they are left out of Estimate, Listed now, Real net, the budget, the 20% buffer, and the Reputation goal / goal×1.20 scan. Applies to Everything profitable, Reputation, and **Buy items for writs**. Skipped writs are not shown as gaps. TSM Shopping still lists only `buy > 0` lines (`Search.lua` `PlanShoppingList`).
+- Writ **Net reward** tips name the missing auction side when the money line cannot be priced (`Core.lua` `ScoreWrit` `ahGap` / `ahGapItem`, `ns.NetRewardText`). Sheet writ tips use `ahGap` (`no item found on AH`, `no writ found on AH`, or `neither writ or item found on AH`). Required-item tips use `ahGapItem` (the writ is the missing side unless both prices are missing) (`Window.lua`, `Tips.lua`).
+- Plan **Real net** and **Listed now** no longer stand in saved book prices after a live scan, and no longer seed fake ladders when the auction house is closed. Pre-scan ranking still uses the saved book (`PlanUnit` / `SavedUnit`) so the first query list has rows. Once listings exist, money is the live ladder only (`LiveUnit`, `RealNetUnit`). Auction house closed leaves Real net and Listed now empty until Check price (`PricePlanList`).
+- The auction check queries buy lines, Real-net lines, and probe items for writs that did not fit the Estimate list. Price-gap lines are not queried as buys (`StartSurvey`). An empty "everything is listed" note is not shown when the only leftovers are Not found / Excluded rows.
+- Plan sheet rows grow past the old 30-row cap so a longer list, including Not found pairs, all show (`AddPlanRow`).
+- While the auction check is running under TSM, **Search all in TSM** reads **Checking...** and stays disabled (`RefreshBuy`).
+- **Buy items for writs** with nothing to buy and at least one unpriced writ says "Unpriced writs are left out of the totals." instead of "Writ materials already in bags."
+
+### Internal / tooling
+- Version `2.0.1` in TOC `## Version` and `ns.ADDON_VERSION`.
+- `release.yml` CurseForge upload sends metadata as `application/json` (Python multipart) so the changelog text is not dropped. `releaseType` stays `release`. GitHub Release body is the `## 2.0.1` section (not a pre-release).
+
 ## 2.0.0
 
 Released 2026-12-11.
