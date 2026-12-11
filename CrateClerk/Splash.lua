@@ -120,25 +120,27 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs, behind the news window. The face is the same 9-slice
--- as the window (media/Border). Each corner slice is half the tab height, so the
--- top-left and bottom-left corners meet and form the round left end. Edge slices
--- run from that cap to the right, under the window. Idle tabs use the window's
--- own colors; the active tab is that color, slightly brighter.
+-- Left-edge version tabs. Same Border.tga slices as the news window. The corner
+-- UV stops before the straight part of the tile, and each slice is half a taller
+-- tab, so the round left end is larger. Idle tabs sit behind the window. The
+-- active tab is brought in front, a bit brighter, with the standard gold label.
 local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local BORDER_U0, BORDER_U1, BORDER_U2, BORDER_U3 = 0, 7 / 16, 9 / 16, 1
-local TAB_W = 104
+local BORDER_U1, BORDER_U2 = 7 / 16, 9 / 16
+-- Curve of the window corner (pixels 0-12 of 32). The rest of the 14px tile is already straight.
+local CORNER_V = 12 / 32
+local BOTTOM_V = 1 - CORNER_V
+local TAB_W = 118
 local TAB_OVERLAP = 18
 local TAB_TOP = 38
 local TAB_BOTTOM_MARGIN = 20
 local TAB_FONT = 18
 local TAB_TINT = {
-    active = { 1.15, 1.15, 1.15 },
+    active = { 1.4, 1.4, 1.4 },
     hover = { 1.06, 1.06, 1.06 },
     idle = { 1, 1, 1 },
 }
 local TAB_TEXT = {
-    active = { 1, 1, 0.94 },
+    active = { 1, 0.82, 0 },
     hover = { 1, 0.98, 0.91 },
     idle = { 1, 0.965, 0.878 },
 }
@@ -147,7 +149,7 @@ local function TabMetrics(count)
     count = max(count, 1)
     local avail = SPLASH_H - TAB_TOP - TAB_BOTTOM_MARGIN
     local gap = 4
-    local height = 56
+    local height = 80
     local function needed(h, spacing)
         return count * h + (count - 1) * spacing
     end
@@ -159,7 +161,7 @@ local function TabMetrics(count)
         height = floor(avail / count)
     end
     if height < 28 then height = 28 end
-    if height > 56 then height = 56 end
+    if height > 80 then height = 80 end
     if height % 2 == 1 then height = height - 1 end
     return height, gap
 end
@@ -196,17 +198,17 @@ local function BuildTabFace(btn, height)
         parts[#parts + 1] = tex
         return tex
     end
-    -- Window corner slices, each half the tab, meeting as the round left end.
-    local tl = piece({ BORDER_U0, BORDER_U1, BORDER_U0, BORDER_U1 })
+    -- Larger round end: cropped corner curve, drawn at half the tab height.
+    local tl = piece({ 0, CORNER_V, 0, CORNER_V })
     tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
     tl:SetSize(cap, cap)
-    local bl = piece({ BORDER_U0, BORDER_U1, BORDER_U2, BORDER_U3 })
+    local bl = piece({ 0, CORNER_V, BOTTOM_V, 1 })
     bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
     bl:SetSize(cap, cap)
-    local top = piece({ BORDER_U1, BORDER_U2, BORDER_U0, BORDER_U1 })
+    local top = piece({ BORDER_U1, BORDER_U2, 0, CORNER_V })
     top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
     top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -(cap - 1))
-    local bottom = piece({ BORDER_U1, BORDER_U2, BORDER_U2, BORDER_U3 })
+    local bottom = piece({ BORDER_U1, BORDER_U2, BOTTOM_V, 1 })
     bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 1)
     bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
     btn.parts = parts
@@ -216,8 +218,10 @@ local function BuildTabFace(btn, height)
     label:SetJustifyV("MIDDLE")
     label:SetWordWrap(false)
     local visibleW = TAB_W - TAB_OVERLAP
-    label:SetWidth(max(visibleW - 16, 24))
-    label:SetPoint("CENTER", btn, "CENTER", (visibleW / 2) - (TAB_W / 2), 0)
+    local textLeft = cap * 0.35
+    local textRight = visibleW - 8
+    label:SetWidth(max(textRight - textLeft, 24))
+    label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
     if ns.UseQuestFont then
         ns.UseQuestFont(label, TAB_FONT)
     else
@@ -226,16 +230,21 @@ local function BuildTabFace(btn, height)
     btn.label = label
 end
 
--- Window face stays above every tab. Newer tabs sit above older ones.
+-- Idle tabs stay behind the window. The active tab is raised in front of it.
 local function StackSplashLayers(panel)
     local win = panel.face
     if not win then return end
-    local top = (panel:GetFrameLevel() or 0) + 40
-    win:SetFrameLevel(top)
+    local base = (panel:GetFrameLevel() or 0) + 20
+    win:SetFrameLevel(base)
     local tabs = panel.versionTabs
     if not tabs then return end
     for i = 1, #tabs do
-        tabs[i]:SetFrameLevel(max(top - i, 1))
+        local btn = tabs[i]
+        if btn.version == panel.activeVersion then
+            btn:SetFrameLevel(base + 30)
+        else
+            btn:SetFrameLevel(max(base - i, 1))
+        end
     end
 end
 
@@ -266,6 +275,7 @@ local function ShowVersion(panel, key)
             ApplyTabFace(btn, mode)
         end
     end
+    StackSplashLayers(panel)
     if panel.scroll then
         panel.scroll:SetVerticalScroll(0)
         if panel.scrollBar then panel.scrollBar:SetValue(0) end
