@@ -11,7 +11,7 @@ ns.SPLASH_NOTES = {
         "A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.",
         "Corrected the budget logic. Now \"Build list\" will attempt to build the list closer to the budget cap.",
         "Various bug fixes.",
-        "Text clarification.",
+        "Text clarification and visual tweaks.",
     },
     ["2.0.0"] = {
         "Craftsman's Writs are one-time now with rewards significantly improved - CrateClerk updated the values and tracks which writs you have completed.",
