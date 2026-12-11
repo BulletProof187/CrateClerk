@@ -1285,6 +1285,7 @@ local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
 local MAIN_TAB_H = 36
 local MAIN_TAB_OVERLAP = 12
 local MAIN_TAB_DROP = 8
+local MAIN_TAB_GAP = -10
 local MAIN_TAB_EDGE = 14
 local MAIN_TAB_BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
 
@@ -1332,8 +1333,10 @@ local function MainTabWidth()
     local textW = probe:GetStringWidth() or 0
     probe:Hide()
     if probe.SetText then probe:SetText("") end
-    if textW < 72 then textW = 86 end
-    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 18)
+    -- GetStringWidth is often 0 before the first paint. "Plan and buy" at 12px
+    -- needs the higher floor, plus room inside the corner curves.
+    if textW < 100 then textW = 112 end
+    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 28)
 end
 
 local function StackMainTabs(frame)
@@ -1341,7 +1344,7 @@ local function StackMainTabs(frame)
     if not host then return end
     local level = frame:GetFrameLevel() or 1
     host:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
-    host:SetFrameLevel(max(level - 8, 0))
+    host:SetFrameLevel(math.max(level - 8, 0))
     host:SetScale(frame:GetScale() or 1)
 end
 
@@ -1377,6 +1380,9 @@ local function PaintTabs(frame)
         if text then
             text:ClearAllPoints()
             text:SetPoint("CENTER", tab, "CENTER", 0, 1)
+            text:SetWidth(math.max(width - MAIN_TAB_EDGE * 2 - 12, 24))
+            text:SetWordWrap(false)
+            text:SetJustifyH("CENTER")
             ns.UseQuestFont(text, 12)
             if active then
                 text:SetTextColor(1, 0.82, 0)
@@ -2028,7 +2034,8 @@ function ns.BuildWindow()
     frame.numTabs = 4
     local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
     tabHost:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
-    tabHost:SetFrameLevel(max((frame:GetFrameLevel() or 1) - 8, 0))
+    tabHost:SetFrameLevel(math.max((frame:GetFrameLevel() or 1) - 8, 0))
+    tabHost:Hide()
     frame.tabHost = tabHost
     local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
     local keys = { "crates", "writs", "receipts", "plan" }
@@ -2052,7 +2059,7 @@ function ns.BuildWindow()
             frame.mainTabWidth = MainTabWidth()
             tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP - MAIN_TAB_DROP)
         else
-            tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", 4, 0)
+            tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", MAIN_TAB_GAP, 0)
         end
         tab:SetSize(frame.mainTabWidth, MAIN_TAB_H)
         frame.tabs[i] = tab
@@ -2061,8 +2068,14 @@ function ns.BuildWindow()
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, 1) end
     PaintTabs(frame)
 
-    frame:SetScript("OnShow", ns.Refresh)
-    frame:SetScript("OnHide", function() frame.options:Hide() end)
+    frame:SetScript("OnShow", function(self)
+        if self.tabHost then self.tabHost:Show() end
+        ns.Refresh()
+    end)
+    frame:SetScript("OnHide", function(self)
+        if self.options then self.options:Hide() end
+        if self.tabHost then self.tabHost:Hide() end
+    end)
     ns.frame = frame
     ns.ApplyScale()
     frame:Hide()
