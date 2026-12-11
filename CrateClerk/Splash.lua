@@ -120,11 +120,9 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs, shorter than the old round caps. Corners and edges
--- are the news window's 14px Border.tga slices, so the round matches that frame.
--- Each tab's inner edge overlaps the window border. Idle tabs sit behind the
--- window; a lip keeps that overlap visible. The active tab is in front, a bit
--- brighter, with the standard gold label.
+-- Left-edge version tabs. Corners and edges are the news window's 14px
+-- Border.tga slices. Every tab is behind that window; the inner edge still
+-- overlaps its border. The active tab is a bit brighter, with a gold label.
 local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
 local EDGE = 14
 local TAB_W = 112
@@ -237,8 +235,8 @@ local function BuildTabFace(btn, height, withLabel)
     btn.label = label
 end
 
--- Idle bodies stay behind the window. Their overlap lip, and the whole active
--- tab, paint in front so the inner edge sits on the window border.
+-- Every tab, including the active one, stays behind the news window. The overlap
+-- still tucks under the border so there is no gap.
 local function StackSplashLayers(panel)
     local win = panel.face
     if not win then return end
@@ -248,16 +246,12 @@ local function StackSplashLayers(panel)
     if not tabs then return end
     for i = 1, #tabs do
         local btn = tabs[i]
-        if btn.version == panel.activeVersion then
-            btn:SetFrameLevel(base + 30)
-            if btn.lip then btn.lip:Hide() end
-        else
-            btn:SetFrameLevel(max(base - i, 1))
-            if btn.lip then
-                btn.lip:Show()
-                btn.lip:SetFrameLevel(base + 6)
-                if btn.lipMirror then btn.lipMirror:SetFrameLevel(base + 6) end
-            end
+        local level = max(base - 8 - i, 1)
+        btn:SetFrameLevel(level)
+        if btn.lip then
+            btn.lip:Hide()
+            btn.lip:SetFrameLevel(level)
+            if btn.lipMirror then btn.lipMirror:SetFrameLevel(level) end
         end
     end
 end
