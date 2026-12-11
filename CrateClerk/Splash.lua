@@ -9,6 +9,7 @@ ns.SPLASH_NOTES = {
     ["2.0.1"] = {
         "Plan and Buy shows return on investment at the end of the summary, as RoI and a percent.",
         "A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.",
+        "Corrected the budget logic. Now \"Build list\" will attempt to build the list closer to the budget cap.",
         "Various bug fixes.",
         "Text clarification.",
     },
