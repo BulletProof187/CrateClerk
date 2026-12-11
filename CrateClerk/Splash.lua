@@ -120,17 +120,18 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs. Same Border.tga slices as the news window. The corner
--- UV stops before the straight part of the tile, and each slice is half a taller
--- tab, so the round left end is larger. Idle tabs sit behind the window. The
--- active tab is brought in front, a bit brighter, with the standard gold label.
+-- Left-edge version tabs. Straight edges use the news window's 14px Border.tga
+-- slices, so the stroke matches that frame. The outer left end is a larger
+-- round with the same stroke width. Each tab's inner edge overlaps the window
+-- border. Idle tabs sit behind the window; a lip keeps that overlap visible.
+-- The active tab is in front, a bit brighter, with the standard gold label.
 local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local BORDER_U1, BORDER_U2 = 7 / 16, 9 / 16
--- Curve of the window corner (pixels 0-12 of 32). The rest of the 14px tile is already straight.
-local CORNER_V = 12 / 32
-local BOTTOM_V = 1 - CORNER_V
-local TAB_W = 118
-local TAB_OVERLAP = 18
+local EDGE = 14
+local PAD = 4
+local STROKE = 3
+local CAP_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local TAB_W = 112
+local TAB_OVERLAP = 12
 local TAB_TOP = 38
 local TAB_BOTTOM_MARGIN = 20
 local TAB_FONT = 18
@@ -166,8 +167,8 @@ local function TabMetrics(count)
     return height, gap
 end
 
-local function BorderPiece(parent, coords)
-    local tex = parent:CreateTexture(nil, "BACKGROUND")
+local function BorderPiece(parent, coords, layer, sub)
+    local tex = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
     tex:SetTexture(BORDER_TEX)
     if tex.SetHorizTile then tex:SetHorizTile(false) end
     if tex.SetVertTile then tex:SetVertTile(false) end
@@ -176,50 +177,70 @@ local function BorderPiece(parent, coords)
     return tex
 end
 
+local function TintParts(parts, tint)
+    if not parts or not tint then return end
+    for i = 1, #parts do
+        parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
+    end
+end
+
 local function ApplyTabFace(btn, mode)
     local tint = TAB_TINT[mode] or TAB_TINT.idle
     local text = TAB_TEXT[mode] or TAB_TEXT.idle
-    local parts = btn.parts
-    if parts then
-        for i = 1, #parts do
-            parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
-        end
-    end
+    TintParts(btn.parts, tint)
+    TintParts(btn.lipParts, tint)
     if btn.label then
         btn.label:SetTextColor(text[1], text[2], text[3], 1)
     end
 end
 
-local function BuildTabFace(btn, height)
-    local cap = height / 2
+local function Texel(x, y)
+    local s = 1 / 32
+    return { (x + 0.15) * s, (x + 0.85) * s, (y + 0.15) * s, (y + 0.85) * s }
+end
+
+local function BuildTabFace(btn, height, withLabel)
     local parts = {}
-    local function piece(coords)
-        local tex = BorderPiece(btn, coords)
+    local function piece(coords, layer, sub)
+        local tex = BorderPiece(btn, coords, layer, sub)
         parts[#parts + 1] = tex
         return tex
     end
-    -- Larger round end: cropped corner curve, drawn at half the tab height.
-    local tl = piece({ 0, CORNER_V, 0, CORNER_V })
-    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
-    tl:SetSize(cap, cap)
-    local bl = piece({ 0, CORNER_V, BOTTOM_V, 1 })
-    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(cap, cap)
-    local top = piece({ BORDER_U1, BORDER_U2, 0, CORNER_V })
-    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
-    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -(cap - 1))
-    local bottom = piece({ BORDER_U1, BORDER_U2, BOTTOM_V, 1 })
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 1)
+    local function ring(uv, layer, sub, size, left)
+        local tex = piece(uv, layer, sub)
+        tex:SetSize(size, size)
+        tex:SetPoint("LEFT", btn, "LEFT", left, 0)
+        if tex.SetMask then pcall(tex.SetMask, tex, CAP_MASK) end
+        return tex
+    end
+    -- Large outer round. Stroke stays the window's ~3px (pad 4, then the edge).
+    local outer = height - PAD * 2
+    local capCenter = height / 2
+    ring(Texel(8, 4), "BACKGROUND", 0, outer, PAD)
+    ring(Texel(5, 16), "BACKGROUND", 1, outer - 2, PAD + 1)
+    ring(Texel(16, 16), "BORDER", 0, outer - STROKE * 2, PAD + STROKE)
+
+    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
+    local top = piece({ u1, u2, u0, u1 }, "ARTWORK", 1)
+    top:SetPoint("TOPLEFT", btn, "TOPLEFT", capCenter - 1, 0)
+    top:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
+    top:SetHeight(EDGE)
+    local bottom = piece({ u1, u2, u2, u3 }, "ARTWORK", 1)
+    bottom:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", capCenter - 1, 0)
     bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
+    bottom:SetHeight(EDGE)
+    local center = piece({ u1, u2, u1, u2 }, "ARTWORK", 0)
+    center:SetPoint("TOPLEFT", btn, "TOPLEFT", capCenter - 1, -(EDGE - 1))
+    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE - 1)
     btn.parts = parts
+    if withLabel == false then return end
 
     local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     label:SetJustifyH("CENTER")
     label:SetJustifyV("MIDDLE")
     label:SetWordWrap(false)
-    local visibleW = TAB_W - TAB_OVERLAP
-    local textLeft = cap * 0.35
-    local textRight = visibleW - 8
+    local textLeft = capCenter + 6
+    local textRight = (TAB_W - TAB_OVERLAP) - 6
     label:SetWidth(max(textRight - textLeft, 24))
     label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
     if ns.UseQuestFont then
@@ -230,7 +251,8 @@ local function BuildTabFace(btn, height)
     btn.label = label
 end
 
--- Idle tabs stay behind the window. The active tab is raised in front of it.
+-- Idle bodies stay behind the window. Their overlap lip, and the whole active
+-- tab, paint in front so the inner edge sits on the window border.
 local function StackSplashLayers(panel)
     local win = panel.face
     if not win then return end
@@ -242,8 +264,14 @@ local function StackSplashLayers(panel)
         local btn = tabs[i]
         if btn.version == panel.activeVersion then
             btn:SetFrameLevel(base + 30)
+            if btn.lip then btn.lip:Hide() end
         else
             btn:SetFrameLevel(max(base - i, 1))
+            if btn.lip then
+                btn.lip:Show()
+                btn.lip:SetFrameLevel(base + 6)
+                if btn.lipMirror then btn.lipMirror:SetFrameLevel(base + 6) end
+            end
         end
     end
 end
@@ -298,8 +326,21 @@ local function BuildVersionTabs(panel)
         btn:RegisterForClicks("LeftButtonUp")
         local y = -TAB_TOP - (i - 1) * (height + gap)
         btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
-        BuildTabFace(btn, height)
+        BuildTabFace(btn, height, true)
         btn.label:SetText(key)
+        local lip = CreateFrame("Frame", nil, panel)
+        lip:SetSize(TAB_OVERLAP + 2, height)
+        lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
+        lip:EnableMouse(false)
+        if lip.SetClipsChildren then lip:SetClipsChildren(true) end
+        local mirror = CreateFrame("Frame", nil, lip)
+        mirror:SetSize(TAB_W, height)
+        mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
+        mirror:EnableMouse(false)
+        BuildTabFace(mirror, height, false)
+        btn.lip = lip
+        btn.lipMirror = mirror
+        btn.lipParts = mirror.parts
         ApplyTabFace(btn, "idle")
         btn:SetScript("OnClick", function(self)
             ShowVersion(panel, self.version)
