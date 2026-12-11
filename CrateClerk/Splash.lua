@@ -120,16 +120,13 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs. Straight edges use the news window's 14px Border.tga
--- slices, so the stroke matches that frame. The outer left end is a larger
--- round with the same stroke width. Each tab's inner edge overlaps the window
--- border. Idle tabs sit behind the window; a lip keeps that overlap visible.
--- The active tab is in front, a bit brighter, with the standard gold label.
+-- Left-edge version tabs, shorter than the old round caps. Corners and edges
+-- are the news window's 14px Border.tga slices, so the round matches that frame.
+-- Each tab's inner edge overlaps the window border. Idle tabs sit behind the
+-- window; a lip keeps that overlap visible. The active tab is in front, a bit
+-- brighter, with the standard gold label.
 local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
 local EDGE = 14
-local PAD = 4
-local STROKE = 3
-local CAP_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local TAB_W = 112
 local TAB_OVERLAP = 12
 local TAB_TOP = 38
@@ -150,7 +147,7 @@ local function TabMetrics(count)
     count = max(count, 1)
     local avail = SPLASH_H - TAB_TOP - TAB_BOTTOM_MARGIN
     local gap = 4
-    local height = 80
+    local height = 48
     local function needed(h, spacing)
         return count * h + (count - 1) * spacing
     end
@@ -162,7 +159,7 @@ local function TabMetrics(count)
         height = floor(avail / count)
     end
     if height < 28 then height = 28 end
-    if height > 80 then height = 80 end
+    if height > 48 then height = 48 end
     if height % 2 == 1 then height = height - 1 end
     return height, gap
 end
@@ -194,11 +191,6 @@ local function ApplyTabFace(btn, mode)
     end
 end
 
-local function Texel(x, y)
-    local s = 1 / 32
-    return { (x + 0.15) * s, (x + 0.85) * s, (y + 0.15) * s, (y + 0.85) * s }
-end
-
 local function BuildTabFace(btn, height, withLabel)
     local parts = {}
     local function piece(coords, layer, sub)
@@ -206,32 +198,26 @@ local function BuildTabFace(btn, height, withLabel)
         parts[#parts + 1] = tex
         return tex
     end
-    local function ring(uv, layer, sub, size, left)
-        local tex = piece(uv, layer, sub)
-        tex:SetSize(size, size)
-        tex:SetPoint("LEFT", btn, "LEFT", left, 0)
-        if tex.SetMask then pcall(tex.SetMask, tex, CAP_MASK) end
-        return tex
-    end
-    -- Large outer round. Stroke stays the window's ~3px (pad 4, then the edge).
-    local outer = height - PAD * 2
-    local capCenter = height / 2
-    ring(Texel(8, 4), "BACKGROUND", 0, outer, PAD)
-    ring(Texel(5, 16), "BACKGROUND", 1, outer - 2, PAD + 1)
-    ring(Texel(16, 16), "BORDER", 0, outer - STROKE * 2, PAD + STROKE)
-
+    -- Same 9-slice corners as the news window (14px Border.tga tiles).
     local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local top = piece({ u1, u2, u0, u1 }, "ARTWORK", 1)
-    top:SetPoint("TOPLEFT", btn, "TOPLEFT", capCenter - 1, 0)
-    top:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
-    top:SetHeight(EDGE)
-    local bottom = piece({ u1, u2, u2, u3 }, "ARTWORK", 1)
-    bottom:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", capCenter - 1, 0)
+    local tl = piece({ u0, u1, u0, u1 }, "BACKGROUND", 1)
+    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+    tl:SetSize(EDGE, EDGE)
+    local bl = piece({ u0, u1, u2, u3 }, "BACKGROUND", 1)
+    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+    bl:SetSize(EDGE, EDGE)
+    local left = piece({ u0, u1, u1, u2 }, "BACKGROUND", 0)
+    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
+    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
+    local top = piece({ u1, u2, u0, u1 }, "BACKGROUND", 1)
+    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
+    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -EDGE)
+    local bottom = piece({ u1, u2, u2, u3 }, "BACKGROUND", 1)
+    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
     bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
-    bottom:SetHeight(EDGE)
-    local center = piece({ u1, u2, u1, u2 }, "ARTWORK", 0)
-    center:SetPoint("TOPLEFT", btn, "TOPLEFT", capCenter - 1, -(EDGE - 1))
-    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE - 1)
+    local center = piece({ u1, u2, u1, u2 }, "BACKGROUND", 0)
+    center:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
+    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE)
     btn.parts = parts
     if withLabel == false then return end
 
@@ -239,7 +225,7 @@ local function BuildTabFace(btn, height, withLabel)
     label:SetJustifyH("CENTER")
     label:SetJustifyV("MIDDLE")
     label:SetWordWrap(false)
-    local textLeft = capCenter + 6
+    local textLeft = EDGE + 4
     local textRight = (TAB_W - TAB_OVERLAP) - 6
     label:SetWidth(max(textRight - textLeft, 24))
     label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
