@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local floor, format = math.floor, string.format
 
 -- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
-ns.ADDON_VERSION = "2.0.2"
+ns.ADDON_VERSION = "2.0.3"
 
 -- Major.minor for splash / "significant update" gating (patch z ignored).
 function ns.VersionXY(version)
@@ -271,6 +271,24 @@ function ns.NetRewardText(qty, unit, profit, gap)
     local money = ns.Coins(profit, nil, true)
     if profit > 0 then
         return format("%s %s +%s", qty, unit, money)
+    end
+    return format("%s %s %s", qty, unit, money)
+end
+
+-- Same "{qty} {unit} ± money" shape as NetRewardText.
+-- approximate inserts ", approx. " between the unit and the signed money (no money → no prefix).
+function ns.ExpectedValueText(qty, unit, profit, approximate)
+    qty = qty or "?"
+    unit = unit or "rep"
+    if profit == nil then
+        return format("%s %s", qty, unit)
+    end
+    local money = ns.Coins(profit, nil, true)
+    if profit > 0 then
+        money = "+" .. money
+    end
+    if approximate then
+        return format("%s %s, approx. %s", qty, unit, money)
     end
     return format("%s %s %s", qty, unit, money)
 end
@@ -720,7 +738,8 @@ function ns.ScoreWrit(order)
     row.writ = ns.PriceOf(row.writID)
     row.unit = ns.PriceOf(order.item)
     row.materials = row.unit and row.unit * order.count
-    row.coin = order.coin or (order.rank and ns.WRIT_COIN[order.rank]) or 0
+    -- Pouch copper comes only from ns.WritCoin (ns.WRIT_COIN). Plan and tips use row.coin.
+    row.coin = ns.WritCoin(order.rank)
     row.writs = row.writID and ItemCount(row.writID) or 0
     row.items = ItemCount(order.item)
     row.nameKey = (order.label or ""):lower()
@@ -770,6 +789,51 @@ function ns.WritRows()
     end
     ns.OrderRows(rows, "writs", ns.db.sort.writs or "each", function(row) return row.nameKey end)
     return rows, priced
+end
+
+-- Ranked sealed writ item → "Journeyman" / "Expert" / "Artisan".
+-- Legacy generic sealed writs have no rank and return nil.
+function ns.SealedWritRank(itemID)
+    itemID = tonumber(itemID)
+    local bag = ns.SEALED_WRIT_BY_RANK
+    if not itemID or not bag then return nil end
+    for rank, info in pairs(bag) do
+        if type(info) == "table" and info.id == itemID then return rank end
+    end
+end
+
+-- Expected value for a sealed rank writ. Not a writ order: Plan and Buy never see it.
+-- Reputation is that rank's fixed writ rep (ns.WRIT_REP), through RepOf like opened writ tips.
+-- Money is the mean of ScoreWrit net profit (coin − writ − materials) over every
+-- non-skipped writ of that rank. A writ with no AH price for the writ or the material
+-- stays out of the mean and sets approximate so the tip can insert ", approx. ".
+-- Returns rep, profit (nil when none are priced), approximate. Unknown item → nil.
+function ns.SealedWritExpected(itemID)
+    local rank = ns.SealedWritRank(itemID)
+    if not rank or not ns.WRITS then return nil end
+    local base = ns.WRIT_REP and ns.WRIT_REP[rank]
+    if not base then return nil end
+    local rep = ns.RepOf(base)
+    local total, n, approximate = 0, 0, false
+    for _, order in ipairs(ns.WRITS) do
+        if order.rank == rank then
+            -- One bad score must not drop the whole line. Artisan hits items the
+            -- other ranks do not (for example Distilled Firewater).
+            local ok, row = pcall(ns.ScoreWrit, order)
+            if not ok or type(row) ~= "table" then
+                approximate = true
+            elseif not row.skipped then
+                if row.sum ~= nil then
+                    total = total + row.sum
+                    n = n + 1
+                else
+                    approximate = true
+                end
+            end
+        end
+    end
+    if n == 0 then return rep, nil, approximate end
+    return rep, total / n, approximate
 end
 
 -- Average Writs-tab Cost per rep for incomplete writs of a sealed-writ rank.

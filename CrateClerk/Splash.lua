@@ -6,6 +6,13 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.0.3"] = {
+        "Corrected the writ rewards.",
+        "Sealed writs show an expected value based on the average net reward of writs it produces.",
+        "Various bug fixes.",
+        "Visual tweaks.",
+        "Corrected wording.",
+    },
     ["2.0.2"] = {
         "Improved the shopping in budget mode.",
         "After a scan, the status shows how many stacks to buy.",

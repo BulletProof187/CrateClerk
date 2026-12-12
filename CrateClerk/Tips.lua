@@ -577,10 +577,35 @@ local function AddWritPriceDoubleLine(tip, order)
     end
 end
 
+-- Sealed rank writ: Expected value where an opened writ item shows Net reward.
+-- Same CrateClerk block and Show net reward gate. These items are not writ orders.
+local function AddSealedWritExpectedTip(tip, itemID)
+    if not (ns.db and ns.db.tipReward and ns.SealedWritExpected and ns.ExpectedValueText) then return end
+    local rep, profit, approximate = ns.SealedWritExpected(itemID)
+    if not rep then return end
+    tip:AddLine(" ")
+    tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
+    local ok, text = pcall(ns.ExpectedValueText, rep, "rep", profit, approximate)
+    if not ok or type(text) ~= "string" then
+        text = ns.ExpectedValueText(rep, "rep")
+    end
+    -- AddDoubleLine needs a free right-hand font string. A long item tip (Artisan
+    -- sealed writs pick up more price lines) can refuse it and add nothing.
+    local before = tip.NumLines and tip:NumLines() or 0
+    tip:AddDoubleLine("Expected value", text, 1, 0.82, 0, 1, 1, 1)
+    if tip.NumLines and tip:NumLines() == before then
+        tip:AddLine("Expected value: " .. text, 1, 0.82, 0)
+    end
+end
+
 -- Material tips only: Required for: / Completed: + [writ link] + writ AH price. Never on writ tips.
 function ns.AddRequiredWritTip(tip, itemID)
     itemID = tonumber(itemID)
     if not (tip and itemID and ns.WRITS and ns.db) then return end
+    if ns.SealedWritRank and ns.SealedWritRank(itemID) then
+        AddSealedWritExpectedTip(tip, itemID)
+        return
+    end
     if IsWritItemID(itemID) then return end
     local any = TipAny()
     local showDone = CompletedMaterialHighlightOn()

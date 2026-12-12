@@ -1392,6 +1392,34 @@ local function AskCommodity(prefix)
     Later(PRICE_WAIT, "pricing", (prefix or "") .. " No final price. Click Check price to ask again.", "ready")
 end
 
+-- Plan rows are 16px. Proceed scrolls this row to the top of the list when it is off screen.
+local PLAN_ROW_H = 16
+
+local function ScrollBuyLineIntoView(line)
+    local scroll = sheet and sheet.listScroll
+    if not (scroll and plan and line) then return end
+    local index
+    for i = 1, #plan.lines do
+        if plan.lines[i] == line then
+            index = i
+            break
+        end
+    end
+    if not index then return end
+    local top = (index - 1) * PLAN_ROW_H
+    local view = scroll:GetHeight() or 0
+    if view < PLAN_ROW_H then return end
+    if scroll.SyncBar then scroll:SyncBar() end
+    local offset = scroll:GetVerticalScroll() or 0
+    if top >= offset and top + PLAN_ROW_H <= offset + view then return end
+    local range = scroll:GetVerticalScrollRange() or 0
+    local nextOffset = top
+    if nextOffset < 0 then nextOffset = 0 end
+    if nextOffset > range then nextOffset = range end
+    if scroll.scrollBar then scroll.scrollBar:SetValue(nextOffset) end
+    scroll:SetVerticalScroll(nextOffset)
+end
+
 local function SearchLine(line)
     ResetBuy()
     buy.line, buy.qty = line, Still(line)
@@ -1399,6 +1427,7 @@ local function SearchLine(line)
     buy.phase = "searching"
     C_AuctionHouse.SendSearchQuery(buy.key, SortPrice(), true)
     Status("Searching for " .. line.name .. "...")
+    ScrollBuyLineIntoView(line)
     Later(SEARCH_WAIT, "searching", "|cffff4040No answer for " .. line.name .. ". Click to search again.|r")
 end
 
@@ -1928,8 +1957,15 @@ end
 local function ConfirmPurchase()
     buy.token = buy.token + 1
     buy.phase = "buying"
-    buy.order = { line = buy.line, name = buy.line.name, qty = buy.qty, total = buy.total }
-    buy.line.bought = buy.line.bought + buy.qty
+    -- Credit only what this line still needs. An item auction's stack size can be 2 or 3
+    -- while the purchase (and the plan) is one item; the Buy column would otherwise read 3/1.
+    local room = max(0, (buy.line.buy or 0) - (buy.line.bought or 0))
+    local add = buy.qty or 0
+    if add > room then add = room end
+    if add > 0 then
+        buy.line.bought = (buy.line.bought or 0) + add
+    end
+    buy.order = { line = buy.line, name = buy.line.name, qty = buy.qty, total = buy.total, credited = add }
     if buy.auctionID then
         C_AuctionHouse.PlaceBid(buy.auctionID, buy.total)
     else
@@ -1985,7 +2021,11 @@ end
 
 local function Failed(message)
     local order = buy.order
-    if order then order.line.bought = max(0, order.line.bought - order.qty) end
+    if order then
+        local back = order.credited
+        if back == nil then back = order.qty end
+        order.line.bought = max(0, (order.line.bought or 0) - (back or 0))
+    end
     ResetBuy()
     Status(message)
     if order then ns.Say(format("|cffff4040Did not buy %dx %s.|r", order.qty, order.name)) end
@@ -2249,7 +2289,7 @@ local function BuildSheet(parent)
 
     -- Writ materials controls in their own box.
     local writBox = CreateFrame("Frame", nil, panel)
-    writBox:SetSize(156, 30)
+    writBox:SetSize(216, 30)
     writBox:SetPoint("TOPLEFT", 14, -74)
     StrokeBox(writBox, 0.62, 0.55, 0.32, 1)
     local writFill = writBox:CreateTexture(nil, "BACKGROUND")
@@ -2258,13 +2298,13 @@ local function BuildSheet(parent)
     panel.writBox = writBox
 
     panel.readyWrits = CreateFrame("Button", nil, writBox, "UIPanelButtonTemplate")
-    panel.readyWrits:SetSize(140, 20)
+    panel.readyWrits:SetSize(200, 20)
     panel.readyWrits:SetPoint("LEFT", writBox, "LEFT", 6, 0)
-    panel.readyWrits:SetText("Buy items for writs")
+    panel.readyWrits:SetText("Buy items for owned writs")
     ns.UseButtonFont(panel.readyWrits:GetFontString(), 10)
     panel.readyWrits:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Buy items for writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Buy items for owned writs", 1, 0.82, 0)
         GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -2336,8 +2376,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -130)
-    -- Bottom sits above the steps block, which moved up to leave room for the status lines.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 182)
+    -- Bottom sits just above Estimate. The writ-by-writ steps list used to live in that gap.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2346,8 +2386,8 @@ local function BuildSheet(parent)
     local function AddPlanRow()
         local i = #panel.rows + 1
         local row = CreateFrame("Button", nil, content)
-        row:SetSize(PLAN_ROW_W, 16)
-        row:SetPoint("TOPLEFT", 0, -(i - 1) * 16)
+        row:SetSize(PLAN_ROW_W, PLAN_ROW_H)
+        row:SetPoint("TOPLEFT", 0, -(i - 1) * PLAN_ROW_H)
         row:RegisterForClicks("LeftButtonUp")
         local tint = row:CreateTexture(nil, "BACKGROUND")
         tint:SetAllPoints()
@@ -2408,24 +2448,6 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
-    -- past the window border or up into the item list.
-    local stepsHold, stepsScroll = MakePlanScroll("CrateClerkPlanStepsScroll", panel)
-    stepsHold:SetPoint("BOTTOMLEFT", 16, 92)
-    stepsHold:SetPoint("BOTTOMRIGHT", -14, 92)
-    stepsHold:SetHeight(80)
-    local stepsChild = CreateFrame("Frame", nil, stepsScroll)
-    stepsChild:SetSize(680, 1)
-    stepsScroll:SetScrollChild(stepsChild)
-    panel.stepsHold = stepsHold
-    local steps = stepsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    steps:SetPoint("TOPLEFT", 0, 0)
-    steps:SetJustifyH("LEFT")
-    steps:SetJustifyV("TOP")
-    if steps.SetWordWrap then steps:SetWordWrap(true) end
-    if steps.SetNonSpaceWrap then steps:SetNonSpaceWrap(true) end
-    ns.UseQuestFont(steps, 11)
-    panel.steps, panel.stepsScroll, panel.stepsChild = steps, stepsScroll, stepsChild
     panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     panel.total:SetPoint("BOTTOMLEFT", 16, 72)
     ns.UseQuestFont(panel.total, 12)
@@ -2769,16 +2791,11 @@ local function BuildSheet(parent)
             end
         end
         self:PaintBuyHighlight()
-        self.content:SetHeight(max(#lines * 16, 1))
+        self.content:SetHeight(max(#lines * PLAN_ROW_H, 1))
         if not plan then
-            self.steps:SetText("")
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
-            local text = table.concat(plan.steps, "\n")
-            if #plan.warnings > 0 then text = text .. "\n|cffff4040" .. table.concat(plan.warnings, "\n") .. "|r" end
-            if plan.checkNote then text = text .. "\n" .. plan.checkNote end
-            self.steps:SetText(text ~= "" and text or "Nothing to buy.")
             local footer = format("Estimate: %s", ns.Coins(plan.total))
             if plan.scanned then
                 footer = footer .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
@@ -2799,15 +2816,6 @@ local function BuildSheet(parent)
             end
             self.total:SetText(footer)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
-        end
-        if self.stepsScroll and self.stepsChild then
-            local width = max((self.stepsScroll:GetWidth() or 680) - 6, 120)
-            self.steps:SetWidth(width)
-            self.stepsChild:SetWidth(width)
-            local height = self.steps:GetStringHeight() or 0
-            self.stepsChild:SetHeight(max(height + 2, 1))
-            self.stepsScroll:SetVerticalScroll(0)
-            if self.stepsScroll.SyncBar then self.stepsScroll:SyncBar() end
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()

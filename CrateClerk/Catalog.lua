@@ -9,6 +9,30 @@ ns.SEALED_WRIT_BY_RANK = {
     Expert = { id = 262889, label = "Sealed Expert's Writ" },
     Artisan = { id = 262890, label = "Sealed Artisan's Writ" },
 }
+
+local function PlainTipName(name)
+    if type(name) ~= "string" then return nil end
+    name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    name = name:gsub("^%s*%[", ""):gsub("%]%s*$", "")
+    -- Curly apostrophe and acute accent, as item names sometimes use either.
+    name = name:gsub("\226\128\153", "'"):gsub("\194\180", "'")
+    return name
+end
+
+ns.sealedWritIDByName = {}
+for _, info in pairs(ns.SEALED_WRIT_BY_RANK) do
+    if type(info) == "table" and info.id and info.label then
+        ns.sealedWritIDByName[info.label] = info.id
+        local plain = PlainTipName(info.label)
+        if plain then ns.sealedWritIDByName[plain] = info.id end
+    end
+end
+
+function ns.SealedWritIDByName(name)
+    local plain = PlainTipName(name)
+    if not plain then return nil end
+    return ns.sealedWritIDByName[plain]
+end
 ns.RECEIPT_ITEM = 262902
 ns.RECEIPT_LABEL = "Forged Delivery Receipt"
 ns.RECEIPT_FAVOR = 15
@@ -29,9 +53,17 @@ ns.RANK = {
     Artisan = { level = 35, order = 4 },
 }
 ns.WRIT_RANK = { Journeyman = 1, Expert = 2, Artisan = 3 }
--- Forever Dec 8 2026 hotfix: one-time writs; rep and coin-pouch caps (copper).
+-- Forever Dec 8 2026 hotfix: one-time writs. Rep is the published amount.
+-- WRIT_COIN is the typical pouch (copper), not the "up to" cap (1g / 2g50s / 6g).
+-- Sample means scaled by the Dec 8 cap ratios: 67s20c, 1g95s90c, 4g41s75c.
+-- Sheets, tips, and Plan take it through ns.WritCoin, then ScoreWrit's row.coin.
 ns.WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
-ns.WRIT_COIN = { Journeyman = 10000, Expert = 25000, Artisan = 60000 }
+ns.WRIT_COIN = { Journeyman = 6720, Expert = 19590, Artisan = 44175 }
+
+function ns.WritCoin(rank)
+    local coin = rank and ns.WRIT_COIN[rank]
+    return coin or 0
+end
 -- One-time intro quests from Dokimi / Marcy Baker — never learn or track as writs.
 -- Quest IDs: AHledger Forever player recordings (Alliance Marcy / Horde Dokimi).
 ns.IGNORE_QUEST_TITLES = {
@@ -361,7 +393,6 @@ for _, trade in ipairs(professions) do
                 trade = trade,
                 rank = rank,
                 rep = ns.WRIT_REP[rank],
-                coin = ns.WRIT_COIN[rank],
             }
             ns.WRITS[#ns.WRITS + 1] = order
             ns.writByTitle[order.title] = order

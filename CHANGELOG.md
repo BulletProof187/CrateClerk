@@ -1,5 +1,29 @@
 ﻿# Changelog
 
+## 2.0.3
+
+Released 2026-12-12.
+
+### Features
+- Writ hand-in coin is the typical pouch, not the "up to" cap (`Catalog.lua` `ns.WRIT_COIN`: Journeyman 6720 / 67s20c, Expert 19590 / 1g95s90c, Artisan 44175 / 4g41s75c). Every sheet, tip, and Plan net reads it through `ns.WritCoin(rank)` into `ScoreWrit`'s `row.coin`. Writ orders no longer store their own `coin` copy.
+- Ranked sealed writs show **Expected value** on the item tooltip (`Tips.lua` `AddSealedWritExpectedTip`, same CrateClerk block and Show net reward gate as an opened writ's Net reward). Journeyman 262888, Expert 262889, Artisan 262890. Reputation is that rank's fixed writ rep (`ns.WRIT_REP` through `ns.RepOf`). Money is the mean `ScoreWrit` net (coin − writ − materials) of every non-skipped writ of that rank (`ns.SealedWritExpected`). A writ with no auction price for the writ or the material stays out of the mean. The line is `{rep} rep, approx. {money}` when that happens, and `{rep} rep {money}` when every counted writ is priced. These items are not writ orders: Plan and Buy do not list them.
+
+### Changes
+- Plan and Buy no longer shows the writ-by-writ steps list above Estimate (`Planner.lua` removed `stepsHold` / `stepsScroll` / `steps`). The item list extends into that space (`listHold` bottom at 96). Estimate, Rep, Real net profit, the auction-house status line, and `N stacks to buy.` stay.
+- The Plan and Buy button **Buy items for writs** is **Buy items for owned writs**. The button is 200 wide and its outline box is 216 so the label fits. The hover title matches. What the button builds is unchanged.
+
+### Bug fixes
+- Sealed Artisan's Writ (262890) had no CrateClerk tooltip when Forever's item post-call left `data.id` empty. The hook now takes the item id from `tip:GetItem()`'s link (`item:%d+`), else `data.hyperlink` or `data.guid`, else the item name (`ns.SealedWritIDByName`, color codes, brackets, and a curly apostrophe stripped). A sealed writ is not treated as a Craftsman's Writ order even if a bag scan mapped the same id (`Window.lua` `OnItemTip` / `HookItemTips`).
+- One writ that `ScoreWrit` cannot score (Artisan hits items the other ranks do not, for example Distilled Firewater) no longer drops the whole Expected value line. That writ is left out and the line is marked approximate (`pcall` in `ns.SealedWritExpected`).
+- A long Artisan tooltip can refuse `AddDoubleLine` and add nothing. If the line count does not grow, the tip adds a single line `Expected value: ...` instead (`AddSealedWritExpectedTip`).
+- Proceed scrolls the highlighted Plan row to the top of the list when it is off screen (`ScrollBuyLineIntoView`, rows are 16px). A row already fully visible is left where it is.
+- A native item purchase credits only what that Plan line still needs. An auction stack of 2 or 3 no longer shows as `2/1` or `3/1` in the Buy column when the line needed one (`ConfirmPurchase` `credited`). A failed purchase rolls back that credited amount, not the raw stack size.
+
+### Internal / tooling
+- News window tab **2.0.3** (`Splash.lua`). Bullets match `docs/curseforge/CHANGELOG-2.0.3.txt` and do not repeat the version. The current version's tab stays visible without **Show minor patches**. Older z tabs (2.0.2, 2.0.1) still need that checkbox.
+- Version `2.0.3` in TOC `## Version` and `ns.ADDON_VERSION`.
+- CurseForge file `docs/curseforge/CHANGELOG-2.0.3.txt` is `releaseType` `release` (not alpha or beta). GitHub tag `v2.0.3` is not a pre-release. GitHub Release body is this `## 2.0.3` section.
+
 ## 2.0.2
 
 Released 2026-12-12.
