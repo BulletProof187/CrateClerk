@@ -276,7 +276,7 @@ function ns.NetRewardText(qty, unit, profit, gap)
 end
 
 -- Same "{qty} {unit} ± money" shape as NetRewardText.
--- approximate puts "approx. " immediately before the signed money (no money → no prefix).
+-- approximate inserts ", approx. " between the unit and the signed money (no money → no prefix).
 function ns.ExpectedValueText(qty, unit, profit, approximate)
     qty = qty or "?"
     unit = unit or "rep"
@@ -288,7 +288,7 @@ function ns.ExpectedValueText(qty, unit, profit, approximate)
         money = "+" .. money
     end
     if approximate then
-        money = "approx. " .. money
+        return format("%s %s, approx. %s", qty, unit, money)
     end
     return format("%s %s %s", qty, unit, money)
 end
@@ -806,7 +806,7 @@ end
 -- Reputation is that rank's fixed writ rep (ns.WRIT_REP), through RepOf like opened writ tips.
 -- Money is the mean of ScoreWrit net profit (coin − writ − materials) over every
 -- non-skipped writ of that rank. A writ with no AH price for the writ or the material
--- stays out of the mean and sets approximate so the tip can prefix "approx. ".
+-- stays out of the mean and sets approximate so the tip can insert ", approx. ".
 -- Returns rep, profit (nil when none are priced), approximate. Unknown item → nil.
 function ns.SealedWritExpected(itemID)
     local rank = ns.SealedWritRank(itemID)
