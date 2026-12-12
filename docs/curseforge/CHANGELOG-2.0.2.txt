@@ -1,0 +1,8 @@
+2.0.2
+
+- Improved the shopping in budget mode.
+- After a scan, the status shows how many stacks to buy.
+- Rows in Plan and Buy show the item tooltip.
+- The news window can show minor patches.
+- Various bug fixes.
+- Visual tweaks.

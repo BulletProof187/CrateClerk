@@ -6,6 +6,14 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.0.2"] = {
+        "Improved the shopping in budget mode.",
+        "After a scan, the status shows how many stacks to buy.",
+        "Rows in Plan and Buy show the item tooltip.",
+        "The news window can show minor patches.",
+        "Various bug fixes.",
+        "Visual tweaks.",
+    },
     ["2.0.1"] = {
         "Plan and Buy shows return on investment at the end of the summary, as RoI and a percent.",
         "A writ or its item that is not on the auction house is marked Not found, and the other side is marked Excluded. That writ and corresponding item are properly excluded from calculation.",
@@ -48,10 +56,21 @@ local function VersionNewer(a, b)
     return az > bz
 end
 
+-- Patch releases are the z component (2.0.1). 2.0.0 stays with the feature version.
+local function IsZPatch(version)
+    local _, _, z = VersionTuple(version)
+    return z > 0
+end
+
 local function SplashVersionList()
+    local includePatches = ns.db and ns.db.showMinorPatches and true or false
+    local current = ns.ADDON_VERSION
     local list = {}
     for key in pairs(ns.SPLASH_NOTES) do
-        list[#list + 1] = key
+        -- Current release stays on a tab. The checkbox adds older z patches.
+        if includePatches or not IsZPatch(key) or key == current then
+            list[#list + 1] = key
+        end
     end
     table.sort(list, VersionNewer)
     return list
@@ -296,52 +315,86 @@ local function ShowVersion(panel, key)
     end)
 end
 
-local function BuildVersionTabs(panel)
+local function CreateVersionTab(panel)
+    local btn = CreateFrame("Button", nil, panel)
+    btn:SetSize(TAB_W, 48)
+    btn:RegisterForClicks("LeftButtonUp")
+    BuildTabFace(btn, 48, true)
+    local lip = CreateFrame("Frame", nil, panel)
+    lip:SetSize(TAB_OVERLAP + 2, 48)
+    lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
+    lip:EnableMouse(false)
+    if lip.SetClipsChildren then lip:SetClipsChildren(true) end
+    local mirror = CreateFrame("Frame", nil, lip)
+    mirror:SetSize(TAB_W, 48)
+    mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
+    mirror:EnableMouse(false)
+    BuildTabFace(mirror, 48, false)
+    btn.lip = lip
+    btn.lipMirror = mirror
+    btn.lipParts = mirror.parts
+    ApplyTabFace(btn, "idle")
+    btn:SetScript("OnClick", function(self)
+        ShowVersion(panel, self.version)
+    end)
+    btn:SetScript("OnEnter", function(self)
+        if panel.activeVersion ~= self.version then
+            ApplyTabFace(self, "hover")
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        ApplyTabFace(self, panel.activeVersion == self.version and "active" or "idle")
+    end)
+    return btn
+end
+
+-- Show or hide z-patch tabs to match "Show minor patches", then restack.
+local function LayoutVersionTabs(panel)
     local versions = SplashVersionList()
     local height, gap = TabMetrics(#versions)
-    local buttons = {}
+    local buttons = panel.versionTabs or {}
     for i = 1, #versions do
+        local btn = buttons[i]
+        if not btn then
+            btn = CreateVersionTab(panel)
+            buttons[i] = btn
+        end
         local key = versions[i]
-        local btn = CreateFrame("Button", nil, panel)
-        btn:SetSize(TAB_W, height)
         btn.version = key
-        btn:RegisterForClicks("LeftButtonUp")
+        btn:SetSize(TAB_W, height)
+        btn:ClearAllPoints()
         local y = -TAB_TOP - (i - 1) * (height + gap)
         btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
-        BuildTabFace(btn, height, true)
         btn.label:SetText(key)
-        local lip = CreateFrame("Frame", nil, panel)
-        lip:SetSize(TAB_OVERLAP + 2, height)
-        lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
-        lip:EnableMouse(false)
-        if lip.SetClipsChildren then lip:SetClipsChildren(true) end
-        local mirror = CreateFrame("Frame", nil, lip)
-        mirror:SetSize(TAB_W, height)
-        mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
-        mirror:EnableMouse(false)
-        BuildTabFace(mirror, height, false)
-        btn.lip = lip
-        btn.lipMirror = mirror
-        btn.lipParts = mirror.parts
-        ApplyTabFace(btn, "idle")
-        btn:SetScript("OnClick", function(self)
-            ShowVersion(panel, self.version)
-        end)
-        btn:SetScript("OnEnter", function(self)
-            if panel.activeVersion ~= self.version then
-                ApplyTabFace(self, "hover")
-            end
-        end)
-        btn:SetScript("OnLeave", function(self)
-            ApplyTabFace(self, panel.activeVersion == self.version and "active" or "idle")
-        end)
-        buttons[#buttons + 1] = btn
+        btn.lip:SetSize(TAB_OVERLAP + 2, height)
+        btn.lipMirror:SetSize(TAB_W, height)
+        btn:Show()
+        btn.lip:Show()
+    end
+    for i = #versions + 1, #buttons do
+        buttons[i]:Hide()
+        if buttons[i].lip then buttons[i].lip:Hide() end
     end
     panel.versionTabs = buttons
     if panel.SetClampRectInsets then
         panel:SetClampRectInsets(-(TAB_W - TAB_OVERLAP), 0, 0, 0)
     end
     StackSplashLayers(panel)
+end
+
+local function ShowVisibleVersion(panel, preferKey)
+    local versions = SplashVersionList()
+    LayoutVersionTabs(panel)
+    local key = preferKey
+    local keep = false
+    for i = 1, #versions do
+        if versions[i] == key then
+            keep = true
+            break
+        end
+    end
+    if not keep then key = versions[1] end
+    if key then ShowVersion(panel, key) end
 end
 
 local function EnsureSplash()
@@ -379,6 +432,49 @@ local function EnsureSplash()
     if xclose then
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
+
+    -- Header row: right of the centered title, left of the close button.
+    local patchLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    patchLabel:SetJustifyH("RIGHT")
+    patchLabel:SetJustifyV("MIDDLE")
+    patchLabel:SetWordWrap(false)
+    patchLabel:SetText("Show minor patches")
+    if ns.UseQuestFont then ns.UseQuestFont(patchLabel, 11) end
+    local rightInset = 46
+    if xclose and xclose.GetWidth then
+        local closeW = xclose:GetWidth() or 32
+        if closeW < 16 then closeW = 32 end
+        rightInset = closeW + 14
+    end
+    patchLabel:SetPoint("RIGHT", face, "TOPRIGHT", -rightInset, -24)
+
+    local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
+    patch:SetSize(18, 18)
+    patch:SetPoint("RIGHT", patchLabel, "LEFT", -2, 0)
+    patch:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
+    local patchRegions = { patch:GetRegions() }
+    for i = 1, #patchRegions do
+        local region = patchRegions[i]
+        if region.GetObjectType and region:GetObjectType() == "FontString" then
+            region:Hide()
+        end
+    end
+    patch:SetChecked(ns.db and ns.db.showMinorPatches and true or false)
+    local function FitPatchHit()
+        local textW = patchLabel:GetStringWidth() or 0
+        if textW < 8 then textW = 118 end
+        patch:SetHitRectInsets(0, -(textW + 4), -3, -3)
+    end
+    FitPatchHit()
+    patch:SetScript("OnClick", function(self)
+        if ns.db then
+            ns.db.showMinorPatches = self:GetChecked() and true or false
+        end
+        ShowVisibleVersion(frame, frame.activeVersion)
+    end)
+    frame.patchBox = patch
+    frame.patchLabel = patchLabel
+    frame.fitPatchHit = FitPatchHit
 
     frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     frame.heading:SetPoint("TOPLEFT", 18, -36)
@@ -478,16 +574,18 @@ local function EnsureSplash()
     end)
     frame:HookScript("OnShow", function()
         if ns.ApplyScale then ns.ApplyScale() end
+        if frame.fitPatchHit then frame.fitPatchHit() end
         StackSplashLayers(frame)
         C_Timer.After(0, function()
             if frame and frame:IsShown() then
+                if frame.fitPatchHit then frame.fitPatchHit() end
                 StackSplashLayers(frame)
                 LayoutBody(frame)
             end
         end)
     end)
 
-    BuildVersionTabs(frame)
+    LayoutVersionTabs(frame)
     return frame
 end
 
@@ -505,10 +603,12 @@ function ns.ShowSplash(force)
     -- Only offer dismiss when this is an automatic significant-update show.
     panel.hideBox:SetShown(not force or ns.ShouldShowSplash())
     panel.hideLabel:SetShown(panel.hideBox:IsShown())
+    if panel.patchBox and ns.db then
+        panel.patchBox:SetChecked(ns.db.showMinorPatches and true or false)
+    end
     panel:Show()
     panel:Raise()
-    StackSplashLayers(panel)
-    ShowVersion(panel, key)
+    ShowVisibleVersion(panel, key)
 end
 
 function ns.ShowNews()
