@@ -868,25 +868,6 @@ local function CommitWrit(list, row)
     list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
 end
 
--- Query both sides of a writ that did not fit the pre-scan list, so a missing live
--- price on an earlier writ can be replaced after the scan. Not a buy line.
-local function ProbeWrit(list, row)
-    local order = row.order
-    if not order then return end
-    list.probe = list.probe or {}
-    list.probeSeen = list.probeSeen or {}
-    local function add(itemID, name)
-        if not itemID or list.byID[itemID] or list.probeSeen[itemID] then return end
-        list.probeSeen[itemID] = true
-        list.probe[#list.probe + 1] = {
-            id = itemID,
-            name = (ns.ItemLabel and ns.ItemLabel(itemID, name)) or name or "",
-        }
-    end
-    add(row.writID, order.title)
-    add(order.item, order.label)
-end
-
 -- Writ or required item has no positive auction price. Show both sides; do not
 -- count cost, coin, or rep toward the budget cap or the 20% buffer.
 local function CommitGapWrit(list, row)
@@ -927,13 +908,9 @@ local function CommitReceipts(list, row, count)
     list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, crate.name)
 end
 
--- Everything profitable: all positive-Real-net writs + 20% more by Cost per rep, then Real-net pick (buffer not delivered).
--- budgetCopper nil/≤0 = no spend cap. Estimate only picks the first rows and which later
--- writs to query. After the scan, keep adding the next writ with a full live price while
--- Listed now stays ≤ the budget. A missing live price does not stop that fill.
-function ns.PlanProfit(budgetCopper)
-    local list = Blank("profit", 0)
-    list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+-- Pool for Everything profitable: positive Real net, plus the next-cheapest Cost-per-rep
+-- writs (count × 1.20). Nil pool means nothing profitable. `gapped` is display-only.
+local function ProfitPool()
     local scored, gapped = {}, {}
     for _, row in ipairs(IncompleteWritRows()) do
         local order = row.order
@@ -965,15 +942,9 @@ function ns.PlanProfit(budgetCopper)
             rest[#rest + 1] = entry
         end
     end
+    if #profitable == 0 then return nil, gapped end
 
-    if #profitable == 0 then
-        list.warnings[#list.warnings + 1] = "No profitable writs"
-        list.steps[#list.steps + 1] = "No profitable writs"
-        AppendGapWrits(list, gapped)
-        return list
-    end
-
-    -- +20% buffer: next-cheapest Cost per rep among non-profitable (same 1.20 scan ratio).
+    -- +20% count buffer: next-cheapest Cost per rep among non-profitable (not delivered).
     table.sort(rest, function(a, b)
         if a.each and b.each and a.each ~= b.each then return a.each < b.each end
         if a.each ~= nil and b.each == nil then return true end
@@ -988,12 +959,28 @@ function ns.PlanProfit(budgetCopper)
     for i = 1, min(bufferN, #rest) do
         pool[#pool + 1] = rest[i]
     end
-
     table.sort(pool, function(a, b)
         if a.realNet ~= b.realNet then return a.realNet > b.realNet end
         if a.each and b.each and a.each ~= b.each then return a.each < b.each end
         return (a.row.nameKey or "") < (b.row.nameKey or "")
     end)
+    return pool, gapped
+end
+
+-- Everything profitable: all positive-Real-net writs + 20% more by Cost per rep, then Real-net pick (buffer not delivered).
+-- budgetCopper nil/≤0 = no spend cap. With a budget, commit while the running estimate stays
+-- within the budget, and stop once it would pass budget × 1.20. That first list can finish
+-- with Listed now under the budget; later scans add writs against the same original cap.
+function ns.PlanProfit(budgetCopper)
+    local list = Blank("profit", 0)
+    list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+    local pool, gapped = ProfitPool()
+    if not pool then
+        list.warnings[#list.warnings + 1] = "No profitable writs"
+        list.steps[#list.steps + 1] = "No profitable writs"
+        AppendGapWrits(list, gapped)
+        return list
+    end
 
     local budget = list.budget
     local overBudget = false
@@ -1015,15 +1002,11 @@ function ns.PlanProfit(budgetCopper)
                     local extras = { [row.writID] = 1, [order.item] = order.count }
                     local units = { [row.writID] = row.writ, [order.item] = row.unit }
                     local nextEst = PreviewEstimate(list, extras, units)
-                    if nextEst <= budget then
+                    -- Original cap: budget × 1.20. Later writs past that cap wait for another scan.
+                    if nextEst > budget * PLAN_SCAN_BUFFER then
+                        break
+                    elseif nextEst <= budget then
                         CommitWrit(list, row)
-                    else
-                        -- Own cost may still fit once an earlier writ has no live price.
-                        -- Estimate only decides the query. Listed now is the spend cap.
-                        local own = PreviewEstimate({ lines = {} }, extras, units)
-                        if own <= budget * PLAN_SCAN_BUFFER then
-                            ProbeWrit(list, row)
-                        end
                     end
                 else
                     CommitWrit(list, row)
@@ -1034,7 +1017,7 @@ function ns.PlanProfit(budgetCopper)
 
     if (list.writs or 0) > 0 then
         list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    elseif budget and #profitable > 0 and (not livePricesOnly or overBudget) then
+    elseif budget and (not livePricesOnly or overBudget) then
         list.warnings[#list.warnings + 1] = "Budget is too low for any profitable writ."
     end
     AppendGapWrits(list, gapped)
@@ -1455,13 +1438,162 @@ end
 
 local StartSurvey
 
+-- Three pricing passes for a budget list: the first scan, then at most two fills.
+local BUDGET_FILL_SCANS = 3
+
+local function SumListed(list)
+    local live = 0
+    if not (list and list.lines) then return live end
+    for _, line in ipairs(list.lines) do
+        if (line.buy or 0) > 0 and line.liveTotal then
+            live = live + line.liveTotal
+        end
+    end
+    return live
+end
+
+-- Stop another scan when the gap versus the original budget is under 10%.
+local function BudgetGapStopsFill(list)
+    local budget = survey.budgetCopper or (list and list.budget)
+    if not budget or budget <= 0 then return true end
+    local gap = budget - SumListed(list)
+    if gap <= 0 then return true end
+    return gap * 10 < budget
+end
+
+-- Extra copper to buy `add` more of itemID on top of what this list already needs.
+local function FillSideCost(list, itemID, add, unit)
+    if not add or add <= 0 then return 0 end
+    local line = list.byID[itemID]
+    local already = line and line.need or 0
+    local beforeQty = PlanBuyQty(itemID, already)
+    local afterQty = PlanBuyQty(itemID, already + add)
+    local extra = afterQty - beforeQty
+    if extra <= 0 then return 0 end
+    if HasLadder and HasLadder(itemID) and LiveCost then
+        local gotAfter, totalAfter = LiveCost(itemID, afterQty)
+        local gotBefore, totalBefore = 0, 0
+        if beforeQty > 0 then
+            gotBefore, totalBefore = LiveCost(itemID, beforeQty)
+        end
+        if gotAfter and gotAfter >= afterQty and totalAfter
+            and (beforeQty <= 0 or (gotBefore and gotBefore >= beforeQty and totalBefore)) then
+            return (totalAfter or 0) - (totalBefore or 0)
+        end
+        local live = LiveUnit(itemID)
+        if live and live > 0 then unit = live end
+    end
+    if not unit or unit <= 0 then return nil end
+    return unit * extra
+end
+
+-- A buy side still needs an auction query (not owned, not already priced, not already asked).
+local function NeedsBudgetQuery(itemID, count)
+    local qty = PlanBuyQty(itemID, count)
+    if qty <= 0 then return false end
+    if HasLadder and HasLadder(itemID) then return false end
+    if survey.tried and survey.tried[itemID] then return false end
+    return true
+end
+
+-- Add later writs toward the original budget. Cap is that budget × 1.20, not the leftover.
+local function AppendProfitFill(list)
+    local budget = survey.budgetCopper or (list and list.budget)
+    if not list or not budget or budget <= 0 then return 0 end
+    local cap = budget * PLAN_SCAN_BUFFER
+    local wasLive = livePricesOnly
+    livePricesOnly = false
+    local pool = ProfitPool()
+    livePricesOnly = wasLive
+    if not pool then return 0 end
+    survey.filledWrits = survey.filledWrits or {}
+    local running = SumListed(list)
+    local added = 0
+    for _, entry in ipairs(pool) do
+        if entry.realNet > 0 then
+            local row = entry.row
+            local order = row.order
+            if order and row.writID and not list.byID[row.writID] and not survey.filledWrits[row.writID]
+                and Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count
+                and (NeedsBudgetQuery(row.writID, 1) or NeedsBudgetQuery(order.item, order.count)) then
+                local writCost = FillSideCost(list, row.writID, 1, row.writ)
+                local matCost = FillSideCost(list, order.item, order.count, row.unit)
+                if writCost and matCost then
+                    local cost = writCost + matCost
+                    if cost > 0 then
+                        local nextCost = running + cost
+                        if nextCost > cap then break end
+                        if nextCost <= budget then
+                            CommitWrit(list, row)
+                            survey.filledWrits[row.writID] = true
+                            running = nextCost
+                            added = added + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if added > 0 then ns.FinishPlan(list) end
+    return added
+end
+
+local function SettleBudgetPlan()
+    local pending = plan.budgetFillPending
+    local fromBuild = plan.fromBuild
+    local filled = survey.budgetCopper
+    livePricesOnly = true
+    plan = ns.BuildPlan()
+    plan.fromBuild = fromBuild
+    plan.budgetFillPending = pending
+    plan.pricedLive = true
+    if filled and filled > 0 then plan.budget = filled end
+    plan.scanned = true
+    ApplyLive(plan)
+    plan.liveTotal = SumListed(plan)
+    if sheet then sheet:Refresh() end
+end
+
 local function FinishSurvey()
     survey.on = false
     if not plan then return end
     ApplyLive(plan)
+    -- Budget lists: first scan may stop under the budget. Two more scans can close
+    -- the gap, each against the original budget × 1.20, unless the gap is under 10%.
+    if plan.budgetFillPending and plan.kind == "profit" and plan.budget and plan.budget > 0 then
+        if not survey.budgetCopper or survey.budgetCopper <= 0 then
+            survey.budgetCopper = plan.budget
+        end
+        if not survey.budgetScan or survey.budgetScan < 1 then
+            survey.budgetScan = 1
+        end
+        if not plan.pricedLive and HasAnyLadder() then
+            survey.budgetAttempt = false
+            SettleBudgetPlan()
+        elseif survey.budgetAttempt and HasAnyLadder() then
+            survey.budgetAttempt = false
+            SettleBudgetPlan()
+        end
+        plan.liveTotal = SumListed(plan)
+        if not plan.scanned and (HasAnyLadder() or (survey.seen or 0) > 0) then
+            plan.scanned = true
+            if ns.ComputePlanRealNets then ns.ComputePlanRealNets(plan) end
+        end
+        local scans = survey.budgetScan or 1
+        if scans < BUDGET_FILL_SCANS and not BudgetGapStopsFill(plan) then
+            local added = AppendProfitFill(plan)
+            if added > 0 and Unchecked(plan) > 0 then
+                survey.budgetScan = scans + 1
+                survey.budgetAttempt = true
+                if sheet then sheet:Refresh() end
+                return StartSurvey(true)
+            end
+        end
+        plan.budgetFillPending = false
+        survey.budgetAttempt = false
     -- First pass picked a scan list. Once listings exist, rebuild so the budget
     -- cap and Real net use those live prices instead of Estimate / saved books.
-    if plan.fromBuild and not plan.pricedLive and HasAnyLadder() and survey.pass < MAX_PASSES then
+    elseif plan.fromBuild and not plan.pricedLive and HasAnyLadder() and survey.pass < MAX_PASSES then
         survey.pass = survey.pass + 1
         livePricesOnly = true
         plan = ns.BuildPlan()
@@ -1599,7 +1731,11 @@ SurveyStep = function()
     survey.tried[line.id] = true
     survey.token = survey.token + 1
     survey.seen = survey.seen + 1
-    Status(format("Checking the auction house %d/%d: %s...", survey.seen, survey.total, line.name))
+    if survey.budgetAttempt then
+        Status("Attempting to reach the budget:...")
+    else
+        Status(format("Checking the auction house %d/%d: %s...", survey.seen, survey.total, line.name))
+    end
     if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
         survey.waiting = true
     else
@@ -1615,6 +1751,8 @@ function StartSurvey(again)
         wipe(stock)
         NoteLaddersCleared()
         survey.pass, survey.tried, survey.seen = 1, {}, 0
+        survey.budgetScan, survey.budgetAttempt, survey.budgetCopper = nil, false, nil
+        survey.filledWrits = nil
     end
     survey.queue = {}
     local queued = {}
@@ -1627,10 +1765,6 @@ function StartSurvey(again)
         if (line.buy > 0 or line.forRealNet) and not line.priceGap then
             push(line.id, line.name)
         end
-    end
-    -- Later writs that did not fit Estimate. Their live prices fill a hole after the scan.
-    for _, item in ipairs(plan.probe or {}) do
-        push(item.id, item.name)
     end
     survey.total = #survey.queue
     if survey.total == 0 then return FinishSurvey() end
@@ -1755,6 +1889,18 @@ local function OnCommodity(itemID)
     if RefreshBuy then RefreshBuy() end
 end
 
+-- Lines still on the shopping list (buy qty, not skipped, not a price-gap row).
+local function BuyListCount()
+    local n = 0
+    if not (plan and plan.lines) then return 0 end
+    for _, line in ipairs(plan.lines) do
+        if (line.buy or 0) > 0 and not line.skipped and not line.priceGap then
+            n = n + 1
+        end
+    end
+    return n
+end
+
 local function OnItem(itemKey)
     if SurveyItem(itemKey) then return end
     local line = buy.line
@@ -1774,7 +1920,13 @@ local function OnItem(itemKey)
     else
         buy.token = buy.token + 1
         buy.auctionID, buy.total, buy.qty, buy.phase = best.auctionID, best.buyoutAmount, best.quantity or 1, "confirm"
-        Status(format("Lowest %s: %dx for %s.", line.name, buy.qty, ns.Coins(buy.total)))
+        local lowest = format("Lowest %s: %dx for %s.", line.name, buy.qty, ns.Coins(buy.total))
+        -- Scan is finished: count sits on the line above Lowest. Hidden while a scan is running.
+        if plan and plan.scanned and not survey.on then
+            Status(format("%d items to buy.\n%s", BuyListCount(), lowest))
+        else
+            Status(lowest)
+        end
         AdvanceAutoBuy()
     end
     if RefreshBuy then RefreshBuy() end
@@ -2120,10 +2272,16 @@ local function BuildSheet(parent)
     panel.total:SetPoint("BOTTOMLEFT", 16, 36)
     ns.UseQuestFont(panel.total, 12)
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.status:SetPoint("BOTTOMLEFT", 16, 16)
-    panel.status:SetPoint("RIGHT", panel, "RIGHT", -360, 0)
+    -- Top of the line sits where the old single line did. Extra lines grow downward.
+    panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 30)
     panel.status:SetJustifyH("LEFT")
+    panel.status:SetJustifyV("TOP")
+    -- Two lines: "N items to buy." above "Lowest …", still left of the buttons.
+    panel.status:SetHeight(30)
     ns.UseQuestFont(panel.status, 11)
+    if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
+    if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
+    panel.status:SetWidth(400)
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -2165,6 +2323,28 @@ local function BuildSheet(parent)
         end
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
+
+    -- Status stays left of the buttons. Wrapped lines grow down inside that column.
+    function panel:LayoutStatus()
+        local status = self.status
+        local bank = self.bankButton
+        if not status or not bank then return end
+        local width
+        local panelLeft = self:GetLeft()
+        local bankLeft = bank:GetLeft()
+        if panelLeft and bankLeft and bankLeft > panelLeft + 40 then
+            width = bankLeft - panelLeft - 16 - 8
+        end
+        if not width or width < 80 then
+            local panelWidth = self:GetWidth()
+            if panelWidth and panelWidth > 400 then
+                -- 8px gap + bank 110 + 6 + buy 140 + 6 + skip 64 + 12 margin.
+                width = panelWidth - 16 - 346
+            end
+        end
+        if width and width > 40 then status:SetWidth(width) end
+    end
+    panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
     function RefreshBankButton()
         local btn = panel.bankButton
@@ -2227,6 +2407,8 @@ local function BuildSheet(parent)
         wipe(stock)
         wipe(ladders)
         NoteLaddersCleared()
+        survey.budgetScan, survey.budgetAttempt, survey.budgetCopper = nil, false, nil
+        survey.filledWrits = nil
         plan = nil
         Status("")
         self:Refresh()
@@ -2282,6 +2464,9 @@ local function BuildSheet(parent)
                 end
             end
         end
+        if plan.kind == "profit" and plan.budget and plan.budget > 0 then
+            plan.budgetFillPending = true
+        end
         local buying = 0
         for _, line in ipairs(plan.lines) do
             if line.buy > 0 then buying = buying + 1 end
@@ -2305,6 +2490,7 @@ local function BuildSheet(parent)
     end
 
     function panel:Refresh()
+        self:LayoutStatus()
         local lines = plan and plan.lines or {}
         while #self.rows < #lines do AddPlanRow() end
         local usedBank = false
