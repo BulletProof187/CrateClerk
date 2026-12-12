@@ -9,6 +9,30 @@ ns.SEALED_WRIT_BY_RANK = {
     Expert = { id = 262889, label = "Sealed Expert's Writ" },
     Artisan = { id = 262890, label = "Sealed Artisan's Writ" },
 }
+
+local function PlainTipName(name)
+    if type(name) ~= "string" then return nil end
+    name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    name = name:gsub("^%s*%[", ""):gsub("%]%s*$", "")
+    -- Curly apostrophe and acute accent, as item names sometimes use either.
+    name = name:gsub("\226\128\153", "'"):gsub("\194\180", "'")
+    return name
+end
+
+ns.sealedWritIDByName = {}
+for _, info in pairs(ns.SEALED_WRIT_BY_RANK) do
+    if type(info) == "table" and info.id and info.label then
+        ns.sealedWritIDByName[info.label] = info.id
+        local plain = PlainTipName(info.label)
+        if plain then ns.sealedWritIDByName[plain] = info.id end
+    end
+end
+
+function ns.SealedWritIDByName(name)
+    local plain = PlainTipName(name)
+    if not plain then return nil end
+    return ns.sealedWritIDByName[plain]
+end
 ns.RECEIPT_ITEM = 262902
 ns.RECEIPT_LABEL = "Forged Delivery Receipt"
 ns.RECEIPT_FAVOR = 15

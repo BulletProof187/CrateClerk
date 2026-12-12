@@ -363,10 +363,17 @@ end
 local function OnItemTip(tip, itemID, itemName)
     local db = ns.db
     itemID = tonumber(itemID)
-    local order = (itemID and ns.writByItemID[itemID]) or (itemName and ns.writByTitle[itemName])
+    -- Forever's item post-call sometimes has no data.id. The name still identifies
+    -- Sealed Artisan's Writ (262890) when the link was not passed through.
+    if not itemID and ns.SealedWritIDByName then
+        itemID = ns.SealedWritIDByName(itemName)
+    end
+    local sealed = itemID and ns.SealedWritRank and ns.SealedWritRank(itemID)
+    local order = (not sealed and itemID and ns.writByItemID[itemID]) or (not sealed and itemName and ns.writByTitle[itemName])
     -- Required-for lines are for materials only — never on a Craftsman's Writ tip
     -- (would print the writ/quest title again beside the item's own name).
-    if itemID and not order and ns.AddRequiredWritTip then
+    -- A sealed writ is not that writ order, even if a bag scan mapped the same id.
+    if itemID and (sealed or not order) and ns.AddRequiredWritTip then
         ns.AddRequiredWritTip(tip, itemID)
     end
 
@@ -397,8 +404,21 @@ function ns.HookItemTips()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
             if tip ~= GameTooltip and tip ~= ItemRefTooltip then return end
-            local name = tip.GetItem and tip:GetItem()
-            OnItemTip(tip, data and data.id, name)
+            local name, link
+            if tip.GetItem then
+                name, link = tip:GetItem()
+            end
+            local id = data and data.id
+            if not tonumber(id) then
+                local blob = link
+                if type(blob) ~= "string" and type(data) == "table" then
+                    blob = data.hyperlink or data.guid
+                end
+                if type(blob) == "string" then
+                    id = blob:match("item:(%d+)")
+                end
+            end
+            OnItemTip(tip, id, name)
         end)
         return
     end
