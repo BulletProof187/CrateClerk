@@ -720,7 +720,8 @@ function ns.ScoreWrit(order)
     row.writ = ns.PriceOf(row.writID)
     row.unit = ns.PriceOf(order.item)
     row.materials = row.unit and row.unit * order.count
-    row.coin = order.coin or (order.rank and ns.WRIT_COIN[order.rank]) or 0
+    -- Pouch copper comes only from ns.WritCoin (ns.WRIT_COIN). Plan and tips use row.coin.
+    row.coin = ns.WritCoin(order.rank)
     row.writs = row.writID and ItemCount(row.writID) or 0
     row.items = ItemCount(order.item)
     row.nameKey = (order.label or ""):lower()
