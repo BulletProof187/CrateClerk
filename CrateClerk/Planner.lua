@@ -2336,8 +2336,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -130)
-    -- Bottom sits above the steps block, which moved up to leave room for the status lines.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 182)
+    -- Bottom sits just above Estimate. The writ-by-writ steps list used to live in that gap.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2408,24 +2408,6 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
-    -- past the window border or up into the item list.
-    local stepsHold, stepsScroll = MakePlanScroll("CrateClerkPlanStepsScroll", panel)
-    stepsHold:SetPoint("BOTTOMLEFT", 16, 92)
-    stepsHold:SetPoint("BOTTOMRIGHT", -14, 92)
-    stepsHold:SetHeight(80)
-    local stepsChild = CreateFrame("Frame", nil, stepsScroll)
-    stepsChild:SetSize(680, 1)
-    stepsScroll:SetScrollChild(stepsChild)
-    panel.stepsHold = stepsHold
-    local steps = stepsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    steps:SetPoint("TOPLEFT", 0, 0)
-    steps:SetJustifyH("LEFT")
-    steps:SetJustifyV("TOP")
-    if steps.SetWordWrap then steps:SetWordWrap(true) end
-    if steps.SetNonSpaceWrap then steps:SetNonSpaceWrap(true) end
-    ns.UseQuestFont(steps, 11)
-    panel.steps, panel.stepsScroll, panel.stepsChild = steps, stepsScroll, stepsChild
     panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     panel.total:SetPoint("BOTTOMLEFT", 16, 72)
     ns.UseQuestFont(panel.total, 12)
@@ -2771,14 +2753,9 @@ local function BuildSheet(parent)
         self:PaintBuyHighlight()
         self.content:SetHeight(max(#lines * 16, 1))
         if not plan then
-            self.steps:SetText("")
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
-            local text = table.concat(plan.steps, "\n")
-            if #plan.warnings > 0 then text = text .. "\n|cffff4040" .. table.concat(plan.warnings, "\n") .. "|r" end
-            if plan.checkNote then text = text .. "\n" .. plan.checkNote end
-            self.steps:SetText(text ~= "" and text or "Nothing to buy.")
             local footer = format("Estimate: %s", ns.Coins(plan.total))
             if plan.scanned then
                 footer = footer .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
@@ -2799,15 +2776,6 @@ local function BuildSheet(parent)
             end
             self.total:SetText(footer)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
-        end
-        if self.stepsScroll and self.stepsChild then
-            local width = max((self.stepsScroll:GetWidth() or 680) - 6, 120)
-            self.steps:SetWidth(width)
-            self.stepsChild:SetWidth(width)
-            local height = self.steps:GetStringHeight() or 0
-            self.stepsChild:SetHeight(max(height + 2, 1))
-            self.stepsScroll:SetVerticalScroll(0)
-            if self.stepsScroll.SyncBar then self.stepsScroll:SyncBar() end
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
