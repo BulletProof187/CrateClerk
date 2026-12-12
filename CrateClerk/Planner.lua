@@ -1392,6 +1392,34 @@ local function AskCommodity(prefix)
     Later(PRICE_WAIT, "pricing", (prefix or "") .. " No final price. Click Check price to ask again.", "ready")
 end
 
+-- Plan rows are 16px. Proceed scrolls this row to the top of the list when it is off screen.
+local PLAN_ROW_H = 16
+
+local function ScrollBuyLineIntoView(line)
+    local scroll = sheet and sheet.listScroll
+    if not (scroll and plan and line) then return end
+    local index
+    for i = 1, #plan.lines do
+        if plan.lines[i] == line then
+            index = i
+            break
+        end
+    end
+    if not index then return end
+    local top = (index - 1) * PLAN_ROW_H
+    local view = scroll:GetHeight() or 0
+    if view < PLAN_ROW_H then return end
+    if scroll.SyncBar then scroll:SyncBar() end
+    local offset = scroll:GetVerticalScroll() or 0
+    if top >= offset and top + PLAN_ROW_H <= offset + view then return end
+    local range = scroll:GetVerticalScrollRange() or 0
+    local nextOffset = top
+    if nextOffset < 0 then nextOffset = 0 end
+    if nextOffset > range then nextOffset = range end
+    if scroll.scrollBar then scroll.scrollBar:SetValue(nextOffset) end
+    scroll:SetVerticalScroll(nextOffset)
+end
+
 local function SearchLine(line)
     ResetBuy()
     buy.line, buy.qty = line, Still(line)
@@ -1399,6 +1427,7 @@ local function SearchLine(line)
     buy.phase = "searching"
     C_AuctionHouse.SendSearchQuery(buy.key, SortPrice(), true)
     Status("Searching for " .. line.name .. "...")
+    ScrollBuyLineIntoView(line)
     Later(SEARCH_WAIT, "searching", "|cffff4040No answer for " .. line.name .. ". Click to search again.|r")
 end
 
@@ -1928,8 +1957,15 @@ end
 local function ConfirmPurchase()
     buy.token = buy.token + 1
     buy.phase = "buying"
-    buy.order = { line = buy.line, name = buy.line.name, qty = buy.qty, total = buy.total }
-    buy.line.bought = buy.line.bought + buy.qty
+    -- Credit only what this line still needs. An item auction's stack size can be 2 or 3
+    -- while the purchase (and the plan) is one item; the Buy column would otherwise read 3/1.
+    local room = max(0, (buy.line.buy or 0) - (buy.line.bought or 0))
+    local add = buy.qty or 0
+    if add > room then add = room end
+    if add > 0 then
+        buy.line.bought = (buy.line.bought or 0) + add
+    end
+    buy.order = { line = buy.line, name = buy.line.name, qty = buy.qty, total = buy.total, credited = add }
     if buy.auctionID then
         C_AuctionHouse.PlaceBid(buy.auctionID, buy.total)
     else
@@ -1985,7 +2021,11 @@ end
 
 local function Failed(message)
     local order = buy.order
-    if order then order.line.bought = max(0, order.line.bought - order.qty) end
+    if order then
+        local back = order.credited
+        if back == nil then back = order.qty end
+        order.line.bought = max(0, (order.line.bought or 0) - (back or 0))
+    end
     ResetBuy()
     Status(message)
     if order then ns.Say(format("|cffff4040Did not buy %dx %s.|r", order.qty, order.name)) end
@@ -2346,8 +2386,8 @@ local function BuildSheet(parent)
     local function AddPlanRow()
         local i = #panel.rows + 1
         local row = CreateFrame("Button", nil, content)
-        row:SetSize(PLAN_ROW_W, 16)
-        row:SetPoint("TOPLEFT", 0, -(i - 1) * 16)
+        row:SetSize(PLAN_ROW_W, PLAN_ROW_H)
+        row:SetPoint("TOPLEFT", 0, -(i - 1) * PLAN_ROW_H)
         row:RegisterForClicks("LeftButtonUp")
         local tint = row:CreateTexture(nil, "BACKGROUND")
         tint:SetAllPoints()
@@ -2751,7 +2791,7 @@ local function BuildSheet(parent)
             end
         end
         self:PaintBuyHighlight()
-        self.content:SetHeight(max(#lines * 16, 1))
+        self.content:SetHeight(max(#lines * PLAN_ROW_H, 1))
         if not plan then
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
