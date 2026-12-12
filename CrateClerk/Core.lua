@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local floor, format = math.floor, string.format
 
 -- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
-ns.ADDON_VERSION = "2.0.1"
+ns.ADDON_VERSION = "2.0.2"
 
 -- Major.minor for splash / "significant update" gating (patch z ignored).
 function ns.VersionXY(version)

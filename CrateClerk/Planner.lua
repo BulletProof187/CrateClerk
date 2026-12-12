@@ -144,6 +144,8 @@ local function HoldingItem()
     return false
 end
 
+-- Bank-slot fit only. A missing cap uses 20 so a withdraw can still look for room.
+-- Favor "stacks to buy" does not call this.
 local function MaxStack(itemID)
     if GetItemInfo then
         local _, _, _, _, _, _, _, stack = GetItemInfo(itemID)
@@ -154,6 +156,69 @@ local function MaxStack(itemID)
         if stack and stack > 0 then return stack end
     end
     return 20
+end
+
+-- Item cap for the Favor stacks line. A missing read stays missing.
+local stackLoadAsked = {}
+
+local function ReadItemStack(getter, itemID)
+    if type(getter) ~= "function" then return nil end
+    local ok, stack = pcall(function()
+        return select(8, getter(itemID))
+    end)
+    if ok and type(stack) == "number" and stack >= 1 then return stack end
+    return nil
+end
+
+local function ItemMaxStack(itemID)
+    if not itemID then return nil end
+    local stack
+    if C_Item and C_Item.GetItemMaxStackSizeByID then
+        local ok, value = pcall(C_Item.GetItemMaxStackSizeByID, itemID)
+        if ok then stack = value end
+    end
+    if type(stack) ~= "number" or stack < 1 then
+        stack = ReadItemStack(GetItemInfo, itemID)
+    end
+    if type(stack) ~= "number" or stack < 1 then
+        stack = ReadItemStack(C_Item and C_Item.GetItemInfo, itemID)
+    end
+    if type(stack) ~= "number" or stack < 1 then
+        if not stackLoadAsked[itemID] and C_Item and C_Item.RequestLoadItemDataByID then
+            stackLoadAsked[itemID] = true
+            pcall(C_Item.RequestLoadItemDataByID, itemID)
+        end
+        return nil
+    end
+    return floor(stack)
+end
+
+local function StacksForCount(count, maxStack)
+    count = floor(tonumber(count) or 0)
+    if count <= 0 then return 0 end
+    if type(maxStack) ~= "number" or maxStack < 1 then return nil end
+    return ceil(count / floor(maxStack))
+end
+
+-- Nil when any item still to buy has no stack cap. Does not use the bank fallback of 20.
+local function StacksToBuy(list)
+    if not (list and list.lines) then return 0 end
+    local total, missing = 0, false
+    for _, line in ipairs(list.lines) do
+        if not line.skipped and not line.priceGap then
+            local qty = line.buy or 0
+            if qty > 0 then
+                local stacks = StacksForCount(qty, ItemMaxStack(line.id))
+                if stacks == nil then
+                    missing = true
+                else
+                    total = total + stacks
+                end
+            end
+        end
+    end
+    if missing then return nil end
+    return total
 end
 
 local function BankBagList()
@@ -224,6 +289,19 @@ local function RefreshPlanCounts()
     if plan then ns.FinishPlan(plan) end
     if sheet and sheet.Refresh then sheet:Refresh() end
     if RefreshBankButton then RefreshBankButton() end
+end
+
+local stacksBuyQueued
+local RefreshStacksBuyStatus
+
+local function ScheduleStacksBuyRefresh()
+    if stacksBuyQueued then return end
+    if not (plan and sheet and sheet.IsShown and sheet:IsShown()) then return end
+    stacksBuyQueued = true
+    SafeAfter(0.2, function()
+        stacksBuyQueued = false
+        if RefreshStacksBuyStatus then RefreshStacksBuyStatus() end
+    end)
 end
 
 -- Coalesce BAG_UPDATE + BAG_UPDATE_DELAYED into one plan count pass.
@@ -868,25 +946,6 @@ local function CommitWrit(list, row)
     list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
 end
 
--- Query both sides of a writ that did not fit the pre-scan list, so a missing live
--- price on an earlier writ can be replaced after the scan. Not a buy line.
-local function ProbeWrit(list, row)
-    local order = row.order
-    if not order then return end
-    list.probe = list.probe or {}
-    list.probeSeen = list.probeSeen or {}
-    local function add(itemID, name)
-        if not itemID or list.byID[itemID] or list.probeSeen[itemID] then return end
-        list.probeSeen[itemID] = true
-        list.probe[#list.probe + 1] = {
-            id = itemID,
-            name = (ns.ItemLabel and ns.ItemLabel(itemID, name)) or name or "",
-        }
-    end
-    add(row.writID, order.title)
-    add(order.item, order.label)
-end
-
 -- Writ or required item has no positive auction price. Show both sides; do not
 -- count cost, coin, or rep toward the budget cap or the 20% buffer.
 local function CommitGapWrit(list, row)
@@ -927,13 +986,9 @@ local function CommitReceipts(list, row, count)
     list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, crate.name)
 end
 
--- Everything profitable: all positive-Real-net writs + 20% more by Cost per rep, then Real-net pick (buffer not delivered).
--- budgetCopper nil/≤0 = no spend cap. Estimate only picks the first rows and which later
--- writs to query. After the scan, keep adding the next writ with a full live price while
--- Listed now stays ≤ the budget. A missing live price does not stop that fill.
-function ns.PlanProfit(budgetCopper)
-    local list = Blank("profit", 0)
-    list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+-- Pool for Everything profitable: positive Real net, plus the next-cheapest Cost-per-rep
+-- writs (count × 1.20). Nil pool means nothing profitable. `gapped` is display-only.
+local function ProfitPool()
     local scored, gapped = {}, {}
     for _, row in ipairs(IncompleteWritRows()) do
         local order = row.order
@@ -965,15 +1020,9 @@ function ns.PlanProfit(budgetCopper)
             rest[#rest + 1] = entry
         end
     end
+    if #profitable == 0 then return nil, gapped end
 
-    if #profitable == 0 then
-        list.warnings[#list.warnings + 1] = "No profitable writs"
-        list.steps[#list.steps + 1] = "No profitable writs"
-        AppendGapWrits(list, gapped)
-        return list
-    end
-
-    -- +20% buffer: next-cheapest Cost per rep among non-profitable (same 1.20 scan ratio).
+    -- +20% count buffer: next-cheapest Cost per rep among non-profitable (not delivered).
     table.sort(rest, function(a, b)
         if a.each and b.each and a.each ~= b.each then return a.each < b.each end
         if a.each ~= nil and b.each == nil then return true end
@@ -988,12 +1037,28 @@ function ns.PlanProfit(budgetCopper)
     for i = 1, min(bufferN, #rest) do
         pool[#pool + 1] = rest[i]
     end
-
     table.sort(pool, function(a, b)
         if a.realNet ~= b.realNet then return a.realNet > b.realNet end
         if a.each and b.each and a.each ~= b.each then return a.each < b.each end
         return (a.row.nameKey or "") < (b.row.nameKey or "")
     end)
+    return pool, gapped
+end
+
+-- Everything profitable: all positive-Real-net writs + 20% more by Cost per rep, then Real-net pick (buffer not delivered).
+-- budgetCopper nil/≤0 = no spend cap. With a budget, commit while the running estimate stays
+-- within the budget, and stop once it would pass budget × 1.20. That first list can finish
+-- with Listed now under the budget; later scans add writs against the same original cap.
+function ns.PlanProfit(budgetCopper)
+    local list = Blank("profit", 0)
+    list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+    local pool, gapped = ProfitPool()
+    if not pool then
+        list.warnings[#list.warnings + 1] = "No profitable writs"
+        list.steps[#list.steps + 1] = "No profitable writs"
+        AppendGapWrits(list, gapped)
+        return list
+    end
 
     local budget = list.budget
     local overBudget = false
@@ -1015,15 +1080,11 @@ function ns.PlanProfit(budgetCopper)
                     local extras = { [row.writID] = 1, [order.item] = order.count }
                     local units = { [row.writID] = row.writ, [order.item] = row.unit }
                     local nextEst = PreviewEstimate(list, extras, units)
-                    if nextEst <= budget then
+                    -- Original cap: budget × 1.20. Later writs past that cap wait for another scan.
+                    if nextEst > budget * PLAN_SCAN_BUFFER then
+                        break
+                    elseif nextEst <= budget then
                         CommitWrit(list, row)
-                    else
-                        -- Own cost may still fit once an earlier writ has no live price.
-                        -- Estimate only decides the query. Listed now is the spend cap.
-                        local own = PreviewEstimate({ lines = {} }, extras, units)
-                        if own <= budget * PLAN_SCAN_BUFFER then
-                            ProbeWrit(list, row)
-                        end
                     end
                 else
                     CommitWrit(list, row)
@@ -1034,7 +1095,7 @@ function ns.PlanProfit(budgetCopper)
 
     if (list.writs or 0) > 0 then
         list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    elseif budget and #profitable > 0 and (not livePricesOnly or overBudget) then
+    elseif budget and (not livePricesOnly or overBudget) then
         list.warnings[#list.warnings + 1] = "Budget is too low for any profitable writ."
     end
     AppendGapWrits(list, gapped)
@@ -1219,13 +1280,13 @@ function ns.BuildPlan()
     local db = ns.db
     local list
     if db.goalKind == "rep" then
-        list = ns.PlanRep(db.goal)
+        list = ns.PlanRep(tonumber(db.planRepAim))
     elseif db.goalKind == "profit" then
         local budget = tonumber(db.planBudgetCopper)
         if not budget or budget <= 0 then budget = nil end
         list = ns.PlanProfit(budget)
     else
-        list = ns.PlanFavor(db.goal)
+        list = ns.PlanFavor(tonumber(db.planFavorAim))
     end
     return ns.FinishPlan(list)
 end
@@ -1233,6 +1294,50 @@ end
 -- Assign the forward-declared Status (do not use `local function` here — that would shadow it as nil).
 Status = function(text)
     if sheet and sheet.status then sheet.status:SetText(text or "") end
+end
+
+-- Plan status stack, top to bottom:
+-- Before the scan: the open-AH line.
+-- Once the AH-open scan starts: that line is replaced by "AH scan started."
+-- Then "N stacks to buy." and Lowest, or the current scan line.
+local statusScanStarted = false
+local statusAhOpen = false
+local statusTail = ""
+local AH_OPEN_LINE = "|cffb4b4bcOpen the AH. The scan starts when it opens.|r"
+
+local function PaintStatus(tail)
+    if tail ~= nil then statusTail = tail end
+    local lines = {}
+    if statusScanStarted then
+        lines[#lines + 1] = "|cffb4b4bcAH scan started.|r"
+    end
+    if statusAhOpen then
+        lines[#lines + 1] = AH_OPEN_LINE
+    end
+    if statusTail and statusTail ~= "" then
+        lines[#lines + 1] = statusTail
+    end
+    Status(table.concat(lines, "\n"))
+end
+
+-- Exact buy-count status for every Plan and Buy mode. Nil cap does not become a number.
+local function PaintStacksBuyStatus(extra)
+    local n = StacksToBuy(plan)
+    if n == nil then return false end
+    local line = format("%d stacks to buy.", n)
+    if extra and extra ~= "" then
+        PaintStatus(line .. "\n" .. extra)
+    elseif n > 0 then
+        PaintStatus(line)
+    else
+        PaintStatus("List ready: you already have everything.")
+    end
+    return true
+end
+
+RefreshStacksBuyStatus = function()
+    if not (plan and sheet and sheet.Refresh and sheet.IsShown and sheet:IsShown()) then return end
+    sheet:Refresh()
 end
 
 local function Still(line)
@@ -1356,9 +1461,14 @@ local function ApplyLive(list)
     if list.scanned and ns.ComputePlanRealNets then ns.ComputePlanRealNets(list) end
 end
 
--- Real net in this window is the live scan only. Saved book prices are not a stand-in.
+-- Real net prefers the live scan. A row that already has a saved price still counts
+-- when that item has no listing, so one missing ladder does not blank the footer.
 local function RealNetUnit(list, itemID)
-    return LiveUnit(itemID)
+    local live = LiveUnit(itemID)
+    if live and live > 0 then return live end
+    local line = list and list.byID and list.byID[itemID]
+    if line and line.unit and line.unit > 0 then return line.unit end
+    return SavedUnit(itemID)
 end
 
 local function RealNetPartCost(list, itemID, count)
@@ -1455,13 +1565,165 @@ end
 
 local StartSurvey
 
+-- Three pricing passes for a budget list: the first scan, then at most two fills.
+local BUDGET_FILL_SCANS = 3
+
+local function SumListed(list)
+    local live = 0
+    if not (list and list.lines) then return live end
+    for _, line in ipairs(list.lines) do
+        if (line.buy or 0) > 0 and line.liveTotal then
+            live = live + line.liveTotal
+        end
+    end
+    return live
+end
+
+-- Stop another scan when the gap versus the original budget is under 10%.
+local function BudgetGapStopsFill(list)
+    local budget = survey.budgetCopper or (list and list.budget)
+    if not budget or budget <= 0 then return true end
+    local gap = budget - SumListed(list)
+    if gap <= 0 then return true end
+    return gap * 10 < budget
+end
+
+-- Extra copper to buy `add` more of itemID on top of what this list already needs.
+local function FillSideCost(list, itemID, add, unit)
+    if not add or add <= 0 then return 0 end
+    local line = list.byID[itemID]
+    local already = line and line.need or 0
+    local beforeQty = PlanBuyQty(itemID, already)
+    local afterQty = PlanBuyQty(itemID, already + add)
+    local extra = afterQty - beforeQty
+    if extra <= 0 then return 0 end
+    if HasLadder and HasLadder(itemID) and LiveCost then
+        local gotAfter, totalAfter = LiveCost(itemID, afterQty)
+        local gotBefore, totalBefore = 0, 0
+        if beforeQty > 0 then
+            gotBefore, totalBefore = LiveCost(itemID, beforeQty)
+        end
+        if gotAfter and gotAfter >= afterQty and totalAfter
+            and (beforeQty <= 0 or (gotBefore and gotBefore >= beforeQty and totalBefore)) then
+            return (totalAfter or 0) - (totalBefore or 0)
+        end
+        local live = LiveUnit(itemID)
+        if live and live > 0 then unit = live end
+    end
+    if not unit or unit <= 0 then return nil end
+    return unit * extra
+end
+
+-- A buy side still needs an auction query (not owned, not already priced, not already asked).
+local function NeedsBudgetQuery(itemID, count)
+    local qty = PlanBuyQty(itemID, count)
+    if qty <= 0 then return false end
+    if HasLadder and HasLadder(itemID) then return false end
+    if survey.tried and survey.tried[itemID] then return false end
+    return true
+end
+
+-- Add later writs toward the original budget. Cap is that budget × 1.20, not the leftover.
+local function AppendProfitFill(list)
+    local budget = survey.budgetCopper or (list and list.budget)
+    if not list or not budget or budget <= 0 then return 0 end
+    local cap = budget * PLAN_SCAN_BUFFER
+    local wasLive = livePricesOnly
+    livePricesOnly = false
+    local pool = ProfitPool()
+    livePricesOnly = wasLive
+    if not pool then return 0 end
+    survey.filledWrits = survey.filledWrits or {}
+    local running = SumListed(list)
+    local added = 0
+    for _, entry in ipairs(pool) do
+        if entry.realNet > 0 then
+            local row = entry.row
+            local order = row.order
+            if order and row.writID and not list.byID[row.writID] and not survey.filledWrits[row.writID]
+                and Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count
+                and (NeedsBudgetQuery(row.writID, 1) or NeedsBudgetQuery(order.item, order.count)) then
+                local writCost = FillSideCost(list, row.writID, 1, row.writ)
+                local matCost = FillSideCost(list, order.item, order.count, row.unit)
+                if writCost and matCost then
+                    local cost = writCost + matCost
+                    if cost > 0 then
+                        -- No room left under the original budget; later writs cost more than zero too.
+                        if running >= budget then break end
+                        local nextCost = running + cost
+                        -- Cap stays the original budget × 1.20, not the leftover. One writ that
+                        -- jumps over that cap must not cancel the fill; a later cheaper writ can still fit.
+                        if nextCost <= budget and nextCost <= cap then
+                            CommitWrit(list, row)
+                            survey.filledWrits[row.writID] = true
+                            running = nextCost
+                            added = added + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if added > 0 then ns.FinishPlan(list) end
+    return added
+end
+
+local function SettleBudgetPlan()
+    local pending = plan.budgetFillPending
+    local fromBuild = plan.fromBuild
+    local filled = survey.budgetCopper
+    livePricesOnly = true
+    plan = ns.BuildPlan()
+    plan.fromBuild = fromBuild
+    plan.budgetFillPending = pending
+    plan.pricedLive = true
+    if filled and filled > 0 then plan.budget = filled end
+    plan.scanned = true
+    ApplyLive(plan)
+    plan.liveTotal = SumListed(plan)
+    if sheet then sheet:Refresh() end
+end
+
 local function FinishSurvey()
     survey.on = false
     if not plan then return end
     ApplyLive(plan)
+    -- Budget lists: first scan may stop under the budget. Two more scans can close
+    -- the gap, each against the original budget × 1.20, unless the gap is under 10%.
+    if plan.budgetFillPending and plan.kind == "profit" and plan.budget and plan.budget > 0 then
+        if not survey.budgetCopper or survey.budgetCopper <= 0 then
+            survey.budgetCopper = plan.budget
+        end
+        if not survey.budgetScan or survey.budgetScan < 1 then
+            survey.budgetScan = 1
+        end
+        if not plan.pricedLive and HasAnyLadder() then
+            survey.budgetAttempt = false
+            SettleBudgetPlan()
+        elseif survey.budgetAttempt and HasAnyLadder() then
+            survey.budgetAttempt = false
+            SettleBudgetPlan()
+        end
+        plan.liveTotal = SumListed(plan)
+        if not plan.scanned and (HasAnyLadder() or (survey.seen or 0) > 0) then
+            plan.scanned = true
+            if ns.ComputePlanRealNets then ns.ComputePlanRealNets(plan) end
+        end
+        local scans = survey.budgetScan or 1
+        if scans < BUDGET_FILL_SCANS and not BudgetGapStopsFill(plan) then
+            local added = AppendProfitFill(plan)
+            if added > 0 and Unchecked(plan) > 0 then
+                survey.budgetScan = scans + 1
+                survey.budgetAttempt = true
+                if sheet then sheet:Refresh() end
+                return StartSurvey(true)
+            end
+        end
+        plan.budgetFillPending = false
+        survey.budgetAttempt = false
     -- First pass picked a scan list. Once listings exist, rebuild so the budget
     -- cap and Real net use those live prices instead of Estimate / saved books.
-    if plan.fromBuild and not plan.pricedLive and HasAnyLadder() and survey.pass < MAX_PASSES then
+    elseif plan.fromBuild and not plan.pricedLive and HasAnyLadder() and survey.pass < MAX_PASSES then
         survey.pass = survey.pass + 1
         livePricesOnly = true
         plan = ns.BuildPlan()
@@ -1599,7 +1861,12 @@ SurveyStep = function()
     survey.tried[line.id] = true
     survey.token = survey.token + 1
     survey.seen = survey.seen + 1
-    Status(format("Checking the auction house %d/%d: %s...", survey.seen, survey.total, line.name))
+    if survey.budgetAttempt then
+        -- Exact line for the extra budget scans. No header above it.
+        Status("Attempting to reach the budget:...")
+    else
+        PaintStatus(format("Checking the auction house %d/%d: %s...", survey.seen, survey.total, line.name))
+    end
     if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
         survey.waiting = true
     else
@@ -1615,6 +1882,8 @@ function StartSurvey(again)
         wipe(stock)
         NoteLaddersCleared()
         survey.pass, survey.tried, survey.seen = 1, {}, 0
+        survey.budgetScan, survey.budgetAttempt, survey.budgetCopper = nil, false, nil
+        survey.filledWrits = nil
     end
     survey.queue = {}
     local queued = {}
@@ -1627,10 +1896,6 @@ function StartSurvey(again)
         if (line.buy > 0 or line.forRealNet) and not line.priceGap then
             push(line.id, line.name)
         end
-    end
-    -- Later writs that did not fit Estimate. Their live prices fill a hole after the scan.
-    for _, item in ipairs(plan.probe or {}) do
-        push(item.id, item.name)
     end
     survey.total = #survey.queue
     if survey.total == 0 then return FinishSurvey() end
@@ -1749,7 +2014,9 @@ local function OnCommodity(itemID)
         buy.note = PriceLine(total, total / got) .. (got < want and format("  |cffff8000(only %d for sale)|r", got) or "")
         buy.token = buy.token + 1
         buy.phase = "ready"
-        Status(buy.note)
+        if not PaintStacksBuyStatus(buy.note) then
+            Status(buy.note)
+        end
         AdvanceAutoBuy()
     end
     if RefreshBuy then RefreshBuy() end
@@ -1774,7 +2041,16 @@ local function OnItem(itemKey)
     else
         buy.token = buy.token + 1
         buy.auctionID, buy.total, buy.qty, buy.phase = best.auctionID, best.buyoutAmount, best.quantity or 1, "confirm"
-        Status(format("Lowest %s: %dx for %s.", line.name, buy.qty, ns.Coins(buy.total)))
+        local lowest = format("Lowest %s: %dx for %s.", line.name, buy.qty, ns.Coins(buy.total))
+        -- Scan is finished: count sits on the line above Lowest. Hidden while a scan is running.
+        -- "AH scan started." or the open-AH line sits above both. Only one of those is active.
+        if plan and plan.scanned and not survey.on then
+            if not PaintStacksBuyStatus(lowest) then
+                PaintStatus(lowest)
+            end
+        else
+            PaintStatus(lowest)
+        end
         AdvanceAutoBuy()
     end
     if RefreshBuy then RefreshBuy() end
@@ -1874,20 +2150,47 @@ local function BuildSheet(parent)
     panel.edit = edit
 
     -- One row (mutual exclusive radios): Favor | Reputation | Everything profitable | Build.
+    local syncing = false
+    local function SaveShownAim()
+        local kind = ns.db.goalKind or "favor"
+        if kind == "profit" then
+            local raw = (edit:GetText() or ""):match("^%s*(.-)%s*$") or ""
+            if raw ~= "" and ns.ParseMoney then
+                local copper = ns.ParseMoney(raw)
+                if copper and copper > 0 then ns.db.planBudgetCopper = copper end
+            end
+        else
+            local goal = tonumber(edit:GetText())
+            if ns.db.goalKind == "rep" then
+                ns.db.planRepAim = (goal and goal > 0) and goal or nil
+            else
+                ns.db.planFavorAim = (goal and goal > 0) and goal or nil
+            end
+        end
+    end
     panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
-        if on then ns.db.goalKind = "favor" end
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "favor"
+        end
         panel:Sync()
     end)
     panel.favor:ClearAllPoints()
     panel.favor:SetPoint("LEFT", edit, "RIGHT", 8, 0)
     panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
-        if on then ns.db.goalKind = "rep" end
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "rep"
+        end
         panel:Sync()
     end)
     panel.rep:ClearAllPoints()
     panel.rep:SetPoint("LEFT", panel.favor.label, "RIGHT", 6, 0)
     panel.profit = MakeRadio(panel, "Everything profitable", 0, 0, function(on)
-        if on then ns.db.goalKind = "profit" end
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "profit"
+        end
         panel:Sync()
     end)
     panel.profit:ClearAllPoints()
@@ -2033,7 +2336,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -130)
-    listHold:SetPoint("BOTTOMRIGHT", -14, 148)
+    -- Bottom sits above the steps block, which moved up to leave room for the status lines.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 182)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2063,15 +2367,21 @@ local function BuildSheet(parent)
             cx = cx + col.width
         end
         row:SetScript("OnEnter", function(self)
-            if not self.line then return end
+            local line = self.line
+            if not line or not line.id then return end
+            -- Same item tooltip as bags and other item hovers, including CrateClerk lines.
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(self.line.name, 1, 1, 1)
-            if ns.PriceBook() == "TSM" then
-                GameTooltip:AddLine("Shift-click: Search TSM for this item, or link it in chat", 0.7, 0.7, 0.7)
+            if GameTooltip.SetItemByID then
+                GameTooltip:SetItemByID(line.id)
             else
-                GameTooltip:AddLine("Shift-click: Search AH for item (if open) or link it in chat", 0.7, 0.7, 0.7)
+                local link = ns.ItemLink and ns.ItemLink(line.id, line.name)
+                if link and GameTooltip.SetHyperlink then
+                    GameTooltip:SetHyperlink(link)
+                else
+                    GameTooltip:AddLine(line.name or "", 1, 1, 1)
+                    GameTooltip:Show()
+                end
             end
-            GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function()
             if GameTooltip then GameTooltip:Hide() end
@@ -2101,8 +2411,8 @@ local function BuildSheet(parent)
     -- Steps/warnings stay inside a clipped scroll area so long plans do not spill
     -- past the window border or up into the item list.
     local stepsHold, stepsScroll = MakePlanScroll("CrateClerkPlanStepsScroll", panel)
-    stepsHold:SetPoint("BOTTOMLEFT", 16, 58)
-    stepsHold:SetPoint("BOTTOMRIGHT", -14, 58)
+    stepsHold:SetPoint("BOTTOMLEFT", 16, 92)
+    stepsHold:SetPoint("BOTTOMRIGHT", -14, 92)
     stepsHold:SetHeight(80)
     local stepsChild = CreateFrame("Frame", nil, stepsScroll)
     stepsChild:SetSize(680, 1)
@@ -2117,13 +2427,19 @@ local function BuildSheet(parent)
     ns.UseQuestFont(steps, 11)
     panel.steps, panel.stepsScroll, panel.stepsChild = steps, stepsScroll, stepsChild
     panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    panel.total:SetPoint("BOTTOMLEFT", 16, 36)
+    panel.total:SetPoint("BOTTOMLEFT", 16, 72)
     ns.UseQuestFont(panel.total, 12)
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.status:SetPoint("BOTTOMLEFT", 16, 16)
-    panel.status:SetPoint("RIGHT", panel, "RIGHT", -360, 0)
+    -- Top line is "AH scan started." or the open-AH line. Later lines grow downward, left of the buttons.
+    panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 66)
     panel.status:SetJustifyH("LEFT")
+    panel.status:SetJustifyV("TOP")
+    -- AH scan started, open-AH, "N stacks to buy.", Lowest. Still left of the buttons.
+    panel.status:SetHeight(66)
     ns.UseQuestFont(panel.status, 11)
+    if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
+    if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
+    panel.status:SetWidth(400)
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -2166,6 +2482,28 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
+    -- Status stays left of the buttons. Wrapped lines grow down inside that column.
+    function panel:LayoutStatus()
+        local status = self.status
+        local bank = self.bankButton
+        if not status or not bank then return end
+        local width
+        local panelLeft = self:GetLeft()
+        local bankLeft = bank:GetLeft()
+        if panelLeft and bankLeft and bankLeft > panelLeft + 40 then
+            width = bankLeft - panelLeft - 16 - 8
+        end
+        if not width or width < 80 then
+            local panelWidth = self:GetWidth()
+            if panelWidth and panelWidth > 400 then
+                -- 8px gap + bank 110 + 6 + buy 140 + 6 + skip 64 + 12 margin.
+                width = panelWidth - 16 - 346
+            end
+        end
+        if width and width > 40 then status:SetWidth(width) end
+    end
+    panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
+
     function RefreshBankButton()
         local btn = panel.bankButton
         if not btn then return end
@@ -2180,6 +2518,8 @@ local function BuildSheet(parent)
     end
 
     function panel:Sync()
+        if syncing then return end
+        syncing = true
         local db = ns.db
         local book = ns.PriceBook()
         local kind = db.goalKind or "favor"
@@ -2200,9 +2540,16 @@ local function BuildSheet(parent)
             local copper = tonumber(db.planBudgetCopper)
             self.edit:SetText((copper and copper > 0 and ns.FormatMoneyInput) and ns.FormatMoneyInput(copper) or "")
         else
+            -- Favor and Reputation each keep their own aim. A mode with none stays blank.
             self.aim:SetText("Aim for")
+            local aim = kind == "rep" and tonumber(db.planRepAim) or tonumber(db.planFavorAim)
+            local goalText = (aim and aim > 0) and tostring(aim) or ""
+            self.edit:SetNumeric(false)
+            self.edit:SetText(goalText)
             self.edit:SetNumeric(true)
-            self.edit:SetText(tostring(db.goal or 100))
+            if self.edit:GetText() ~= goalText then
+                self.edit:SetText(goalText)
+            end
         end
         self.writs:SetChecked(db.planWrits)
         -- planWritDupes kept in SavedVariables for compatibility but unused (one-time writs).
@@ -2218,6 +2565,7 @@ local function BuildSheet(parent)
             buyButton:SetText("Proceed")
         end
         RefreshBuy()
+        syncing = false
     end
 
     function panel:ClearList()
@@ -2227,7 +2575,12 @@ local function BuildSheet(parent)
         wipe(stock)
         wipe(ladders)
         NoteLaddersCleared()
+        survey.budgetScan, survey.budgetAttempt, survey.budgetCopper = nil, false, nil
+        survey.filledWrits = nil
         plan = nil
+        statusScanStarted = false
+        statusAhOpen = false
+        statusTail = ""
         Status("")
         self:Refresh()
     end
@@ -2237,13 +2590,18 @@ local function BuildSheet(parent)
             StartSurvey()
         else
             -- AH is closed: do not fill Real net or Listed now from saved prices.
+            -- The scan starts on its own when the AH opens; this line sits above items-to-buy and Lowest.
             plan.scanned = false
-            plan.checkNote = "|cffb4b4bcOpen the AH and press the button again for live price check.|r"
+            statusAhOpen = true
+            PaintStatus()
             panel:Refresh()
         end
     end
 
     function panel:Make()
+        statusScanStarted = false
+        statusAhOpen = false
+        statusTail = ""
         if ns.db.goalKind == "profit" then
             local raw = (edit:GetText() or ""):match("^%s*(.-)%s*$") or ""
             if raw == "" then
@@ -2263,7 +2621,11 @@ local function BuildSheet(parent)
                 Status("|cffff4040Type how much Favor or reputation you want.|r")
                 return
             end
-            ns.db.goal = goal
+            if ns.db.goalKind == "rep" then
+                ns.db.planRepAim = goal
+            else
+                ns.db.planFavorAim = goal
+            end
         end
         ResetBuy(true)
         survey.on = false
@@ -2282,11 +2644,12 @@ local function BuildSheet(parent)
                 end
             end
         end
-        local buying = 0
-        for _, line in ipairs(plan.lines) do
-            if line.buy > 0 then buying = buying + 1 end
+        if plan.kind == "profit" and plan.budget and plan.budget > 0 then
+            plan.budgetFillPending = true
         end
-        Status(buying > 0 and format("List ready: %d item(s) to buy.", buying) or "List ready: you already have everything.")
+        if not PaintStacksBuyStatus() then
+            PaintStatus("")
+        end
         self:Refresh()
         PricePlanList()
     end
@@ -2305,6 +2668,7 @@ local function BuildSheet(parent)
     end
 
     function panel:Refresh()
+        self:LayoutStatus()
         local lines = plan and plan.lines or {}
         while #self.rows < #lines do AddPlanRow() end
         local usedBank = false
@@ -2568,7 +2932,6 @@ local function BuildSheet(parent)
         end)
     end)
     panel:SetScript("OnShow", function()
-        edit:SetText(tostring(ns.db.goal or 100))
         panel:Sync()
         if plan then ns.FinishPlan(plan) end
         panel:Refresh()
@@ -2614,7 +2977,10 @@ watch:SetScript("OnEvent", function(_, event, ...)
         local unit, total = ...
         buy.token = buy.token + 1
         buy.unit, buy.total, buy.phase = unit, total, "confirm"
-        Status(PriceLine(total, unit))
+        local price = PriceLine(total, unit)
+        if not PaintStacksBuyStatus(price) then
+            Status(price)
+        end
         if RefreshBuy then RefreshBuy() end
         AdvanceAutoBuy()
     elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
@@ -2652,7 +3018,11 @@ watch:SetScript("OnEvent", function(_, event, ...)
                     end
                 end
                 if needs then
-                    Status("Checking the auction house for the current list...")
+                    -- Same launch as before: opening the AH starts the scan. No button press.
+                    -- The open-AH line comes off; "AH scan started." takes that top line.
+                    statusScanStarted = true
+                    statusAhOpen = false
+                    PaintStatus("Checking the auction house for the current list...")
                     StartSurvey()
                 end
             end
@@ -2672,6 +3042,12 @@ watch:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
         if withdraw.on then FinishWithdraw("combat") end
+    elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+        local itemID = ...
+        if itemID and stackLoadAsked[itemID] then
+            stackLoadAsked[itemID] = nil
+            ScheduleStacksBuyRefresh()
+        end
     elseif event == "BAG_UPDATE_DELAYED" or event == "BAG_UPDATE" then
         -- Mid-run withdraw still settles via FinishWithdraw; otherwise debounce plan counts.
         SchedulePlanBagRefresh()
@@ -2684,6 +3060,7 @@ for _, event in ipairs({
     "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
     "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_REGEN_DISABLED",
     "BAG_UPDATE_DELAYED", "BAG_UPDATE",
+    "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
 }) do
     pcall(watch.RegisterEvent, watch, event)
 end

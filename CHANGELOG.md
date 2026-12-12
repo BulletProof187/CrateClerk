@@ -1,5 +1,29 @@
 ﻿# Changelog
 
+## 2.0.2
+
+Released 2026-12-12.
+
+### Features
+- Everything profitable with a Budget can run two follow-up auction scans after the first (`Planner.lua` `BUDGET_FILL_SCANS` = 3, `AppendProfitFill`, `FinishSurvey`). Each fill adds later profitable writs while Listed now stays within the original budget. The scan cap stays that budget × 1.20, not the leftover. A writ whose cost would pass the cap is skipped so a later cheaper writ can still fit (`running >= budget` stops the fill). Another scan is skipped when the gap versus the original budget is under 10% (`BudgetGapStopsFill`). Extra scans show `Attempting to reach the budget:...` with no header above that line.
+- After a scan, Plan and Buy status shows `N stacks to buy.` (`StacksToBuy` / `PaintStacksBuyStatus`). Stack size is the item cap (`C_Item.GetItemMaxStackSizeByID`, else `GetItemInfo` / `C_Item.GetItemInfo` stack). A missing cap stays missing — the bank withdraw fallback of 20 is not used — and the count line is omitted until item data loads (`GET_ITEM_INFO_RECEIVED` / `ITEM_DATA_LOAD_RESULT` via `ScheduleStacksBuyRefresh`). Skipped lines and price-gap lines are not counted. The line sits above Lowest once the scan is finished, and above the commodity price note. Zero stacks says `List ready: you already have everything.`
+- Plan and Buy rows show the item tooltip (`GameTooltip:SetItemByID`, else the item link), including CrateClerk tooltip lines (`Planner.lua` plan row `OnEnter`). Shift-click shopping / chat link is unchanged.
+- News window (`Splash.lua`, `/clerk news`): checkbox **Show minor patches** (`CrateClerkDB.showMinorPatches`, default off) adds older z-patch tabs (2.0.1). The current version's tab stays visible without that checkbox. Heading stays **What's new**. Bullets match `docs/curseforge/CHANGELOG-2.0.2.txt` and do not repeat the version. The tab label is the version.
+
+### Changes
+- Main window bottom tabs are a fixed 108px (`Window.lua` `MAIN_TAB_W`) so "Plan and buy" stays inside the button.
+- Plan status is a stack (`PaintStatus`): before the scan, `Open the AH. The scan starts when it opens.`; once the auction house opens and the scan starts, that line is replaced by `AH scan started.`; then the stacks line and Lowest, or the current scan line. The list and steps sit higher so those lines stay left of the buttons.
+- Favor and Reputation keep separate aims (`planFavorAim`, `planRepAim`). Switching modes saves the number in the box. A mode with no saved aim stays blank. The first login copies the old shared `goal` into both when neither aim is set (`Boot.lua` `MigratePlanAims`).
+
+### Bug fixes
+- Budget fill no longer stops the whole pass when one writ would pass budget × 1.20. That writ is skipped and a later cheaper writ can still be added. The fill stops when Listed now is already at the original budget.
+- Real net after a scan prefers the live ladder, then that row's saved unit, then the saved book (`RealNetUnit`). One item with no listing no longer blanks the Real net footer when the row already has a price. Listed now still uses the live ladder only. Auction house closed still leaves Real net and Listed now empty until the scan.
+- Favor and Reputation no longer share one `goal` field, so editing one mode's aim no longer overwrites the other.
+
+### Internal / tooling
+- Version `2.0.2` in TOC `## Version` and `ns.ADDON_VERSION`.
+- CurseForge file `docs/curseforge/CHANGELOG-2.0.2.txt` is `releaseType` `release` (not alpha or beta). GitHub tag `v2.0.2` is not a pre-release. GitHub Release body is this `## 2.0.2` section.
+
 ## 2.0.1
 
 Released 2026-12-12.

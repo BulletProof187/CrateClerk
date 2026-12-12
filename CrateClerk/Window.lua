@@ -1326,17 +1326,59 @@ local function BuildMainTabFace(tab)
     tab.clerkFace = true
 end
 
+-- Launch width of every bottom tab. First paint uses the 108px text floor
+-- ("Plan and buy" before the font has been drawn). 152 added the two 14px
+-- corners and 16px of side padding on top of that, and PanelTemplates_TabResize
+-- adds another 20 once the font is on screen. Neither belongs in the tab.
+-- 4px of side inset keeps the label off the edges; the corners stay 14px art.
+local MAIN_TAB_W = 108
+
 local function MainTabWidth()
-    local probe = UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    ns.UseQuestFont(probe, 12)
-    probe:SetText("Plan and buy")
-    local textW = probe:GetStringWidth() or 0
-    probe:Hide()
-    if probe.SetText then probe:SetText("") end
-    -- GetStringWidth is often 0 before the first paint. "Plan and buy" at 12px
-    -- needs the higher floor, plus room inside the corner curves.
-    if textW < 100 then textW = 108 end
-    return math.ceil(textW + MAIN_TAB_EDGE * 2 + 16)
+    return MAIN_TAB_W
+end
+
+local function MainTabLabelBox(width)
+    return math.max(width - 8, 24)
+end
+
+local function FitMainTabLabel(tab, width)
+    local text = tab.GetFontString and tab:GetFontString()
+    if not text then return end
+    text:ClearAllPoints()
+    text:SetPoint("CENTER", tab, "CENTER", 0, 1)
+    text:SetWordWrap(false)
+    text:SetJustifyH("CENTER")
+    -- Font first, then the box. SetFont after SetWidth drops the constraint,
+    -- and the button then grows to the laid-out string.
+    ns.UseQuestFont(text, 12)
+    text:SetWidth(MainTabLabelBox(width))
+    local selected = PAGE_INDEX[ns.db and ns.db.page or "crates"] or 1
+    if tab:GetID() == selected then
+        text:SetTextColor(1, 0.82, 0)
+    else
+        text:SetTextColor(1, 0.965, 0.878)
+    end
+end
+
+-- PanelTemplates_TabResize (and any later SetWidth) must not stick.
+local function HoldMainTabWidth(frame, tab)
+    if tab._clerkHold then return end
+    tab._clerkHold = true
+    tab:UnregisterAllEvents()
+    tab:SetScript("OnEvent", nil)
+    tab:SetScript("OnShow", nil)
+    tab:HookScript("OnSizeChanged", function(self)
+        local width = frame.mainTabWidth
+        if not width or self._clerkSizing then return end
+        local w, h = self:GetWidth(), self:GetHeight()
+        if math.abs((w or 0) - width) < 0.5 and math.abs((h or 0) - MAIN_TAB_H) < 0.5 then
+            return
+        end
+        self._clerkSizing = true
+        FitMainTabLabel(self, width)
+        self:SetSize(width, MAIN_TAB_H)
+        self._clerkSizing = false
+    end)
 end
 
 local function StackMainTabs(frame)
@@ -1356,7 +1398,6 @@ local function PaintTabs(frame)
     StackMainTabs(frame)
     for i, tab in ipairs(frame.tabs) do
         BuildMainTabFace(tab)
-        tab:SetSize(width, MAIN_TAB_H)
         if frame.tabHost then
             tab:SetFrameLevel((frame.tabHost:GetFrameLevel() or 1) + i)
         end
@@ -1376,20 +1417,9 @@ local function PaintTabs(frame)
                 parts[n]:Show()
             end
         end
-        local text = tab.GetFontString and tab:GetFontString()
-        if text then
-            text:ClearAllPoints()
-            text:SetPoint("CENTER", tab, "CENTER", 0, 1)
-            text:SetWidth(math.max(width - MAIN_TAB_EDGE * 2 - 12, 24))
-            text:SetWordWrap(false)
-            text:SetJustifyH("CENTER")
-            ns.UseQuestFont(text, 12)
-            if active then
-                text:SetTextColor(1, 0.82, 0)
-            else
-                text:SetTextColor(1, 0.965, 0.878)
-            end
-        end
+        FitMainTabLabel(tab, width)
+        -- After the label. A font change above can resize the button.
+        tab:SetSize(width, MAIN_TAB_H)
     end
 end
 
@@ -2061,6 +2091,7 @@ function ns.BuildWindow()
         else
             tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", MAIN_TAB_GAP, 0)
         end
+        HoldMainTabWidth(frame, tab)
         tab:SetSize(frame.mainTabWidth, MAIN_TAB_H)
         frame.tabs[i] = tab
     end

@@ -26,6 +26,8 @@ local function Fresh()
         listedOnly = true,
         showCompletedWrits = false,
         splashHideUntil = nil,
+        -- News window: include z-patch tabs (2.0.1) when true.
+        showMinorPatches = false,
         page = "crates",
         goal = 100,
         goalKind = "favor",
@@ -118,6 +120,16 @@ local function MigrateIdKeys(db)
     db.idKeys = 1
 end
 
+-- Favor and Reputation used to share db.goal. Copy that number once into both aims.
+local function MigratePlanAims(db)
+    if db.planFavorAim ~= nil or db.planRepAim ~= nil then return end
+    local goal = tonumber(db.goal)
+    if goal and goal > 0 then
+        db.planFavorAim = goal
+        db.planRepAim = goal
+    end
+end
+
 local function MigrateMoneyFields(db)
     if db.planBudgetCopper == nil and db.planBudgetGold ~= nil then
         local gold = tonumber(db.planBudgetGold)
@@ -138,6 +150,7 @@ local function InitDB()
     ns.db = CrateClerkDB
     MigrateIdKeys(ns.db)
     MigrateMoneyFields(ns.db)
+    MigratePlanAims(ns.db)
     -- Writs are one-time: drop legacy daily-expiry "turned in today" timestamps.
     if ns.ClearLegacyWritDone then ns.ClearLegacyWritDone(ns.db) end
 end
