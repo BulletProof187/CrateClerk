@@ -29,9 +29,11 @@ ns.RANK = {
     Artisan = { level = 35, order = 4 },
 }
 ns.WRIT_RANK = { Journeyman = 1, Expert = 2, Artisan = 3 }
--- Forever Dec 8 2026 hotfix: one-time writs; rep and coin-pouch caps (copper).
+-- Forever Dec 8 2026 hotfix: one-time writs. Rep is the published amount.
+-- Coin is the typical pouch (copper), not the "up to" cap (1g / 2g50s / 6g).
+-- Sample means scaled by the Dec 8 cap ratios: 67s20c, 1g95s90c, 4g41s75c.
 ns.WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
-ns.WRIT_COIN = { Journeyman = 10000, Expert = 25000, Artisan = 60000 }
+ns.WRIT_COIN = { Journeyman = 6720, Expert = 19590, Artisan = 44175 }
 -- One-time intro quests from Dokimi / Marcy Baker — never learn or track as writs.
 -- Quest IDs: AHledger Forever player recordings (Alliance Marcy / Horde Dokimi).
 ns.IGNORE_QUEST_TITLES = {
