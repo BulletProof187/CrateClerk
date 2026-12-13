@@ -1,4 +1,4 @@
--- Dark window with the rounded border picture. Bottom tabs stay real tabs.
+-- Default Blizzard frame (BasicFrameTemplateWithInset). Bottom tabs stay real tabs.
 -- Shift/Ctrl row clicks: chat link or AH search by itemID (same on every tab).
 local ADDON, ns = ...
 
@@ -8,69 +8,9 @@ local DIM = "|cffb4b4bc-|r"
 local ROW_H, HEAD_H = 16, 18
 local FILTER_H = 22
 local FILTER_HINT = "Filter by name or related items"
-local BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local CORNER = 14
-
+-- The frame already inherits BasicFrameTemplateWithInset (rock, title tile, marble inset, close).
+-- Leave that art in place. Call sites still invoke this so a later skin is one function.
 function ns.PaintBorder(frame)
-    if frame.clerkEdge then return end
-    local existing = { frame:GetRegions() }
-    for i = 1, #existing do
-        local region = existing[i]
-        if region.GetObjectType and region:GetObjectType() == "Texture" then
-            region:Hide()
-        end
-    end
-    if frame.Inset and frame.Inset.Hide then frame.Inset:Hide() end
-    if frame.SetBackdrop then pcall(frame.SetBackdrop, frame, nil) end
-    local close = frame.CloseButton
-    if not close and frame.GetName and frame:GetName() then
-        close = _G[frame:GetName() .. "Close"]
-    end
-    local kids = { frame:GetChildren() }
-    for i = 1, #kids do
-        local child = kids[i]
-        local kind = child.GetObjectType and child:GetObjectType()
-        if child ~= close and kind ~= "Button" and child.Hide then child:Hide() end
-    end
-
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local function piece(coords, point, rel, relPoint, x, y)
-        local tex = frame:CreateTexture(nil, "BACKGROUND")
-        tex:SetTexture(BORDER)
-        if tex.SetHorizTile then tex:SetHorizTile(false) end
-        if tex.SetVertTile then tex:SetVertTile(false) end
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-        tex:SetVertexColor(1, 1, 1)
-        tex:SetPoint(point, rel, relPoint, x, y)
-        return tex
-    end
-    local tl = piece({ u0, u1, u0, u1 }, "TOPLEFT", frame, "TOPLEFT", 0, 0)
-    tl:SetSize(CORNER, CORNER)
-    local tr = piece({ u2, u3, u0, u1 }, "TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    tr:SetSize(CORNER, CORNER)
-    local bl = piece({ u0, u1, u2, u3 }, "BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(CORNER, CORNER)
-    local br = piece({ u2, u3, u2, u3 }, "BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    br:SetSize(CORNER, CORNER)
-    local top = piece({ u1, u2, u0, u1 }, "TOPLEFT", tl, "TOPRIGHT", 0, 0)
-    top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT", 0, 0)
-    local bottom = piece({ u1, u2, u2, u3 }, "TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
-    local left = piece({ u0, u1, u1, u2 }, "TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local right = piece({ u2, u3, u1, u2 }, "TOPLEFT", tr, "BOTTOMLEFT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 }, "TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
-    center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT", 0, 0)
-    frame.clerkEdge = true
-    if frame.TitleText then
-        frame.TitleText:ClearAllPoints()
-        frame.TitleText:SetPoint("TOP", 0, -16)
-    end
-    frame:HookScript("OnShow", function(self)
-        if self.Inset and self.Inset.Hide then self.Inset:Hide() end
-        if self.NineSlice and self.NineSlice.Hide then self.NineSlice:Hide() end
-    end)
 end
 
 -- Writs-tab row wash: same RGB as Tips.lua ns.WRIT_TINT overlays; stronger alpha over stripes.
