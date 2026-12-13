@@ -221,8 +221,9 @@ function ns.FormatMoneyInput(copper)
     return table.concat(parts, " ")
 end
 
--- asProfit: wrap the whole amount in mild green (gain) or mild red (loss).
--- Default/cost mode: negative (surplus) uses a green minus only.
+-- asProfit: digits and spaces stay mild green (gain) or mild red (loss).
+-- Each g/s/c letter uses its coin color, then the profit color is opened again
+-- so a later |r cannot drop the tint. Default/cost mode: negative uses a green minus only.
 function ns.Coins(copper, onSheet, asProfit)
     local dash = onSheet and "|cff1a1208-|r" or "|cff808080-|r"
     if copper == nil then return dash end
@@ -234,25 +235,35 @@ function ns.Coins(copper, onSheet, asProfit)
     local gold = floor(copper / 10000)
     local silver = floor((copper % 10000) / 100)
     local copperLeft = copper % 100
+    local profitTint
+    if asProfit then
+        if sign then
+            profitTint = onSheet and PROFIT_NEG_SHEET or PROFIT_NEG
+        elseif copper > 0 then
+            profitTint = onSheet and PROFIT_POS_SHEET or PROFIT_POS
+        end
+    end
+    -- Letter color, then |r, then the profit color again so the next digits stay tinted.
+    local function chunk(digits, letterColor, letter)
+        local text = tostring(digits) .. letterColor .. letter .. "|r"
+        if profitTint then text = text .. profitTint end
+        return text
+    end
     local text
     if gold > 0 then
-        text = format("%d%sg|r %02d%ss|r %02d%sc|r", gold, goldLetter, silver, silverLetter, copperLeft, copperLetter)
+        text = chunk(gold, goldLetter, "g") .. " " .. chunk(format("%02d", silver), silverLetter, "s")
+            .. " " .. chunk(format("%02d", copperLeft), copperLetter, "c")
     elseif silver > 0 then
-        text = format("%d%ss|r %02d%sc|r", silver, silverLetter, copperLeft, copperLetter)
+        text = chunk(silver, silverLetter, "s") .. " " .. chunk(format("%02d", copperLeft), copperLetter, "c")
     else
-        text = format("%d%sc|r", copperLeft, copperLetter)
+        text = chunk(copperLeft, copperLetter, "c")
     end
     if sign then
-        if asProfit then
-            local wrap = onSheet and PROFIT_NEG_SHEET or PROFIT_NEG
-            return wrap .. "-" .. text .. "|r"
-        end
+        if profitTint then return profitTint .. "-" .. text end
         local minus = onSheet and "|cff1a1208-|r" or "|cff00ff00-|r"
         return minus .. text
     end
-    if asProfit and copper > 0 then
-        return (onSheet and PROFIT_POS_SHEET or PROFIT_POS) .. text .. "|r"
-    end
+    if profitTint then return profitTint .. text end
     return text
 end
 
