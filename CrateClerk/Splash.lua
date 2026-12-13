@@ -52,8 +52,9 @@ ns.SPLASH_NOTES = {
 
 -- Base size (20% larger than the original 420×340).
 local SPLASH_W, SPLASH_H = 504, 408
--- Two rows inside the frame: Show minor patches above; dismiss on the footer row with Close.
-local FOOTER_H = 72
+local FOOTER_ROW_BOTTOM = 16
+local FOOTER_H_ONE = 46
+local FOOTER_H_TWO = 72
 local SCROLL_W = 18
 
 local function VersionTuple(version)
@@ -136,6 +137,38 @@ local function SyncScrollBar(panel)
         bar:SetValue(min(bar:GetValue() or 0, range))
         bar:Show()
     end
+end
+
+-- Dismiss visible: Don't show on the bottom row with Close; Show minor patches one row above.
+-- Dismiss hidden (/clerk news after dismiss): Show minor patches on the bottom row.
+local function LayoutSplashFooter(panel)
+    if not (panel and panel.face and panel.patchBox and panel.hideBox) then return end
+    local face = panel.face
+    local patch, hide = panel.patchBox, panel.hideBox
+    local dismissVisible = hide:IsShown()
+        and panel.hideLabel and panel.hideLabel:IsShown()
+    local footerH = dismissVisible and FOOTER_H_TWO or FOOTER_H_ONE
+
+    hide:ClearAllPoints()
+    hide:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, FOOTER_ROW_BOTTOM)
+
+    patch:ClearAllPoints()
+    if dismissVisible then
+        patch:SetPoint("BOTTOMLEFT", hide, "TOPLEFT", 0, 8)
+    else
+        patch:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, FOOTER_ROW_BOTTOM)
+    end
+
+    if panel.scrollHold then
+        panel.scrollHold:ClearAllPoints()
+        panel.scrollHold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
+        panel.scrollHold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -56)
+        panel.scrollHold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, footerH)
+        panel.scrollHold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, footerH)
+    end
+
+    if panel.fitPatchHit then panel.fitPatchHit() end
+    LayoutBody(panel)
 end
 
 local function LayoutBody(panel)
@@ -422,8 +455,8 @@ local function EnsureSplash()
     local hold = CreateFrame("Frame", nil, face)
     hold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
     hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -56)
-    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H)
-    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H)
+    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H_TWO)
+    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H_TWO)
     frame.scrollHold = hold
 
     local scroll = CreateFrame("ScrollFrame", "CrateClerkSplashScroll", hold, "UIPanelScrollFrameTemplate")
@@ -486,15 +519,14 @@ local function EnsureSplash()
     frame:HookScript("OnShow", function()
         if ns.ApplyScale then ns.ApplyScale() end
         if frame.tabHost then frame.tabHost:Show() end
-        if frame.fitPatchHit then frame.fitPatchHit() end
+        LayoutSplashFooter(frame)
         StackSplashTabs(frame)
         PaintVersionTabs(frame)
         C_Timer.After(0, function()
             if frame and frame:IsShown() then
-                if frame.fitPatchHit then frame.fitPatchHit() end
+                LayoutSplashFooter(frame)
                 StackSplashTabs(frame)
                 PaintVersionTabs(frame)
-                LayoutBody(frame)
             end
         end)
     end)
@@ -518,11 +550,13 @@ function ns.ShowSplash(force)
     if ns.ApplyScale then ns.ApplyScale() end
     panel.hideBox:SetChecked(false)
     -- Only offer dismiss when this is an automatic significant-update show.
-    panel.hideBox:SetShown(not force or ns.ShouldShowSplash())
-    panel.hideLabel:SetShown(panel.hideBox:IsShown())
+    local offerDismiss = not force or ns.ShouldShowSplash()
+    panel.hideBox:SetShown(offerDismiss)
+    panel.hideLabel:SetShown(offerDismiss)
     if panel.patchBox and ns.db then
         panel.patchBox:SetChecked(ns.db.showMinorPatches and true or false)
     end
+    LayoutSplashFooter(panel)
     panel:Show()
     panel:Raise()
     ShowVisibleVersion(panel, key)
