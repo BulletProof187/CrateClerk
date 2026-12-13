@@ -598,7 +598,7 @@ local function Guard(fn)
 end
 
 local function Blank(kind, goal)
-    return { kind = kind, goal = goal, lines = {}, byID = {}, steps = {}, warnings = {}, outcomes = {} }
+    return { kind = kind, goal = goal, lines = {}, byID = {}, warnings = {}, outcomes = {} }
 end
 
 local function AddOutcome(list, outcome)
@@ -769,9 +769,6 @@ local function CommitCrateFills(list, choice, count)
             },
         })
     end
-    list.favorBought = true
-    list.steps[#list.steps + 1] = format("Fill %dx %s with %dx %s, then hand them to %s: +%d Favor, +%s.",
-        count, choice.crate.name, bundle.count, bundle.label, ns.Vendor("crates"), choice.favor * count, ns.Coins(choice.coin * count))
 end
 
 -- Favor: (1) scan Per-favor order to goal×1.20 (2) re-rank by Real net (3) pick to goal only.
@@ -813,7 +810,6 @@ local function AddFavor(list, favorNeeded)
         end
     end
     if left > 0 then
-        list.short = (list.short or 0) + left
         list.warnings[#list.warnings + 1] = format("The auction house is %d Favor short.", left)
         return false
     end
@@ -943,7 +939,6 @@ local function CommitWrit(list, row)
     end
     list.writs = (list.writs or 0) + 1
     list.repTotal = (list.repTotal or 0) + (row.rep or 0)
-    list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
 end
 
 -- Writ or required item has no positive auction price. Show both sides; do not
@@ -983,7 +978,6 @@ local function CommitReceipts(list, row, count)
     end
     list.receipts = (list.receipts or 0) + count
     list.repTotal = (list.repTotal or 0) + (row.rep or ns.RepOf(ns.RECEIPT_REP) or 0) * count
-    list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, crate.name)
 end
 
 -- Pool for Everything profitable: positive Real net, plus the next-cheapest Cost-per-rep
@@ -1055,7 +1049,6 @@ function ns.PlanProfit(budgetCopper)
     local pool, gapped = ProfitPool()
     if not pool then
         list.warnings[#list.warnings + 1] = "No profitable writs"
-        list.steps[#list.steps + 1] = "No profitable writs"
         AppendGapWrits(list, gapped)
         return list
     end
@@ -1093,9 +1086,7 @@ function ns.PlanProfit(budgetCopper)
         end
     end
 
-    if (list.writs or 0) > 0 then
-        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    elseif budget and (not livePricesOnly or overBudget) then
+    if (list.writs or 0) == 0 and budget and (not livePricesOnly or overBudget) then
         list.warnings[#list.warnings + 1] = "Budget is too low for any profitable writ."
     end
     AppendGapWrits(list, gapped)
@@ -1218,20 +1209,10 @@ function ns.PlanRep(goal)
     if receipts > 0 then
         local favorNeeded = receipts * ns.RECEIPT_FAVOR
         local have = db.planBalance and (ns.FavorOnHand() or 0) or 0
-        local receiptRep = ns.RepOf(ns.RECEIPT_REP)
-        list.steps[#list.steps + 1] = format("Buy %d %s from %s (%d Favor). Stamp one on each empty crate, then hand them to %s: +%d rep.",
-            receipts, ns.RECEIPT_LABEL, ns.Vendor("scribe"), favorNeeded, ns.Vendor("crates"), receipts * receiptRep)
         AddFavor(list, favorNeeded - have)
-        if list.favorBought then
-            list.steps[#list.steps + 1] = "Hand in the filled crates first. Their Favor pays for the receipts."
-        end
     end
 
-    if (list.writs or 0) > 0 then
-        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    end
     if left > 0 then
-        list.short = left
         list.warnings[#list.warnings + 1] = format("This list is %d reputation short.", left)
     end
     AppendGapWrits(list, gapped)
