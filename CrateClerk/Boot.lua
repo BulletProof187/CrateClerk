@@ -39,7 +39,6 @@ local function Fresh()
         planWritDupes = false,
         planRestock = false,
         nativePrices = {},
-        nativeScanDone = false,
         nativeScanAt = 0,
         nativeReplicateAt = 0,
         autoHandIn = true,
