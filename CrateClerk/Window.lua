@@ -1850,7 +1850,7 @@ function ns.BuildWindow()
     frame.bankNote:Hide()
 
     local update = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    update:SetSize(70, 20)
+    update:SetSize(70, 22)
     update:SetPoint("BOTTOMRIGHT", -14, 26)
     update:SetText("Update")
     update:SetScript("OnClick", function()
@@ -1863,7 +1863,7 @@ function ns.BuildWindow()
     frame.updateBtn = update
 
     local options = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    options:SetSize(70, 20)
+    options:SetSize(70, 22)
     options:SetPoint("RIGHT", update, "LEFT", -6, 0)
     options:SetText("Options")
     frame.options = CreateOptions()
@@ -1873,7 +1873,7 @@ function ns.BuildWindow()
     frame.optionsBtn = options
 
     local clear = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    clear:SetSize(90, 20)
+    clear:SetSize(90, 22)
     clear:SetPoint("RIGHT", options, "LEFT", -6, 0)
     clear:SetText("Clear skips")
     clear:SetScript("OnClick", function()
@@ -1883,7 +1883,7 @@ function ns.BuildWindow()
     frame.clearBtn = clear
 
     local scanBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    scanBtn:SetSize(70, 20)
+    scanBtn:SetSize(70, 22)
     scanBtn:SetPoint("RIGHT", clear, "LEFT", -6, 0)
     scanBtn:SetText("AH scan")
     scanBtn:Hide()
@@ -1912,19 +1912,6 @@ function ns.BuildWindow()
         -- Reduce height so it fits the gap above the footer buttons.
         frame.version:SetScale(0.75)
     end
-
-    local function StyleButton(button)
-        local fs = button.GetFontString and button:GetFontString()
-        if not fs and button.GetName and button:GetName() then
-            fs = _G[button:GetName() .. "Text"]
-        end
-        ns.UseButtonFont(fs, 11)
-    end
-    StyleButton(update)
-    StyleButton(options)
-    StyleButton(clear)
-    StyleButton(scanBtn)
-    StyleButton(centerScan)
 
     frame.tabs = {}
     frame.numTabs = 4
