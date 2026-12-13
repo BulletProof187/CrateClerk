@@ -52,7 +52,8 @@ ns.SPLASH_NOTES = {
 
 -- Base size (20% larger than the original 420×340).
 local SPLASH_W, SPLASH_H = 504, 408
-local FOOTER_H = 44
+-- Two footer rows: dismiss (above) and Show minor patches (bottom, with Close).
+local FOOTER_H = 72
 local SCROLL_W = 18
 
 local function VersionTuple(version)
@@ -341,7 +342,7 @@ local function EnsureSplash()
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
 
-    -- Footer, bottom-left, centered on the Close button. The notes stop above this row.
+    -- Footer: Show minor patches stays on the bottom row with Close. Dismiss sits on the row above.
     local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     patch:SetSize(18, 18)
     patch:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, 16)
@@ -383,19 +384,6 @@ local function EnsureSplash()
     frame.heading:SetJustifyH("LEFT")
     if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
-    -- Same footer row, to the right of Show minor patches and clear of Close.
-    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
-    hide:SetSize(22, 22)
-    hide:SetPoint("LEFT", patchLabel, "RIGHT", 14, 0)
-    local hideLabel = hide:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
-    hideLabel:SetJustifyH("LEFT")
-    hideLabel:SetWordWrap(false)
-    hideLabel:SetText("Don't show until next significant update")
-    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
-    frame.hideBox = hide
-    frame.hideLabel = hideLabel
-
     local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOMRIGHT", -16, 14)
@@ -408,7 +396,28 @@ local function EnsureSplash()
         frame:Hide()
     end)
     frame.closeBtn = close
+
+    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
+    hide:SetSize(18, 18)
+    hide:SetPoint("BOTTOMLEFT", patch, "TOPLEFT", 0, 8)
+    hide:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
+    local hideRegions = { hide:GetRegions() }
+    for i = 1, #hideRegions do
+        local region = hideRegions[i]
+        if region.GetObjectType and region:GetObjectType() == "FontString" then
+            region:Hide()
+        end
+    end
+    local hideLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
     hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    hideLabel:SetJustifyH("LEFT")
+    hideLabel:SetJustifyV("MIDDLE")
+    hideLabel:SetWordWrap(false)
+    hideLabel:SetText("Don't show until next significant update")
+    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
+    frame.hideBox = hide
+    frame.hideLabel = hideLabel
 
     local hold = CreateFrame("Frame", nil, face)
     hold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
