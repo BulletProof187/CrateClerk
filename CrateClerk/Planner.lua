@@ -2533,21 +2533,27 @@ local function BuildSheet(parent)
     if foot.SetClipsChildren then foot:SetClipsChildren(false) end
     foot:Hide()
     panel.footer = foot
+    -- Real net sits above Estimate. One point larger than that line; same face.
+    panel.net = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.net:SetJustifyH("LEFT")
+    panel.net:SetJustifyV("TOP")
+    ns.UseQuestFont(panel.net, 13)
     panel.total = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     panel.total:SetJustifyH("LEFT")
     panel.total:SetJustifyV("TOP")
-    panel.total:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
-    panel.total:SetPoint("TOPRIGHT", foot, "TOPRIGHT", 0, 0)
     ns.UseQuestFont(panel.total, 12)
     panel.status = foot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.status:SetJustifyH("LEFT")
     panel.status:SetJustifyV("TOP")
-    panel.status:SetPoint("TOPLEFT", panel.total, "BOTTOMLEFT", 0, -2)
-    panel.status:SetPoint("RIGHT", foot, "RIGHT", 0, 0)
     ns.UseQuestFont(panel.status, 11)
+    -- Two extra pixels between every line in this block, including wrapped status lines.
+    if panel.net.SetSpacing then panel.net:SetSpacing(2) end
+    if panel.total.SetSpacing then panel.total:SetSpacing(2) end
+    if panel.status.SetSpacing then panel.status:SetSpacing(2) end
+    if panel.net.SetWordWrap then panel.net:SetWordWrap(true) end
+    if panel.total.SetWordWrap then panel.total:SetWordWrap(true) end
     if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
     if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
-    if panel.total.SetWordWrap then panel.total:SetWordWrap(true) end
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -2594,9 +2600,9 @@ local function BuildSheet(parent)
     -- until every totals line and status line fits above the version line.
     function panel:LayoutStatus()
         local block = self.footer
-        local total, status = self.total, self.status
+        local net, total, status = self.net, self.total, self.status
         local bank = self.bankButton
-        if not (block and total and status) then return end
+        if not (block and net and total and status) then return end
         local buttonTop = 12 + 22
         local panelBottom = self:GetBottom()
         local bankTop = bank and bank:GetTop()
@@ -2625,6 +2631,7 @@ local function BuildSheet(parent)
         end
         if not width or width < 40 then width = 400 end
         block:SetWidth(width)
+        net:SetWidth(width)
         total:SetWidth(width)
         status:SetWidth(width)
         local function blockH(fs, linePx)
@@ -2634,12 +2641,25 @@ local function BuildSheet(parent)
             for _ in tostring(text):gmatch("\n") do explicit = explicit + 1 end
             local measured = fs:GetStringHeight() or 0
             if measured > 4 then return measured end
-            return explicit * linePx
+            return explicit * linePx + (explicit - 1) * 2
         end
+        local netH = blockH(net, 17)
         local totalH = blockH(total, 16)
         local statusH = blockH(status, 14)
-        local textGap = (totalH > 0 and statusH > 0) and 2 or 0
-        local contentH = totalH + textGap + statusH
+        -- Real net used to share Estimate's line spacing (no extra gap). Status sat 2px under that.
+        -- Each of those gaps grows by 2. Empty lines do not keep a gap.
+        local y = 0
+        local function place(fs, h, gapBefore)
+            fs:ClearAllPoints()
+            if h > 0 and y > 0 then y = y + gapBefore end
+            fs:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -y)
+            fs:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, -y)
+            if h > 0 then y = y + h end
+        end
+        place(net, netH, 0)
+        place(total, totalH, 2)
+        place(status, statusH, 4)
+        local contentH = y
         if contentH < 1 then contentH = 1 end
         local version = parent.version
         local below = 0
@@ -2952,6 +2972,7 @@ local function BuildSheet(parent)
         self:PaintBuyHighlight()
         self.content:SetHeight(max(#lines * PLAN_ROW_H, 1))
         if not plan then
+            self.net:SetText("")
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
@@ -2973,7 +2994,8 @@ local function BuildSheet(parent)
             else
                 netLine = "Real net profit: |cff808080no prices|r"
             end
-            self.total:SetText(head .. "\n" .. netLine)
+            self.net:SetText(netLine)
+            self.total:SetText(head)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
