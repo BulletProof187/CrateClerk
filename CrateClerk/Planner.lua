@@ -1274,7 +1274,9 @@ end
 
 -- Assign the forward-declared Status (do not use `local function` here — that would shadow it as nil).
 Status = function(text)
-    if sheet and sheet.status then sheet.status:SetText(text or "") end
+    if not (sheet and sheet.status) then return end
+    sheet.status:SetText(text or "")
+    if sheet.LayoutStatus then sheet:LayoutStatus() end
 end
 
 -- Plan status stack, top to bottom:
@@ -2422,8 +2424,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -162)
-    -- Bottom sits just above Estimate. The writ-by-writ steps list used to live in that gap.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
+    -- Bottom sits just above Get from bank / Search all in TSM / Skip.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 40)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2498,20 +2500,23 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    panel.total:SetPoint("BOTTOMLEFT", 16, 72)
+    -- Estimate and the scan lines sit on the window footer, immediately left of Options.
+    local foot = CreateFrame("Frame", nil, parent)
+    foot:SetFrameStrata(parent:GetFrameStrata() or "HIGH")
+    foot:SetFrameLevel((parent:GetFrameLevel() or 1) + 40)
+    foot:Hide()
+    panel.footer = foot
+    panel.total = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.total:SetJustifyH("RIGHT")
+    panel.total:SetJustifyV("TOP")
     ns.UseQuestFont(panel.total, 12)
-    panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    -- Top line is "AH scan started." or the open-AH line. Later lines grow downward, left of the buttons.
-    panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 66)
-    panel.status:SetJustifyH("LEFT")
+    panel.status = foot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.status:SetJustifyH("RIGHT")
     panel.status:SetJustifyV("TOP")
-    -- AH scan started, open-AH, "N stacks to buy.", Lowest. Still left of the buttons.
-    panel.status:SetHeight(66)
     ns.UseQuestFont(panel.status, 11)
     if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
     if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
-    panel.status:SetWidth(400)
+    if panel.total.SetWordWrap then panel.total:SetWordWrap(true) end
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -2554,25 +2559,88 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    -- Status stays left of the buttons. Wrapped lines grow down inside that column.
+    -- Footer text is right-aligned against Options, and centered on that button row.
+    -- It stays under Get from bank / Search all in TSM / Skip. A tall block shifts down
+    -- rather than covering those buttons. Wording is unchanged; a long line wraps.
     function panel:LayoutStatus()
-        local status = self.status
-        local bank = self.bankButton
-        if not status or not bank then return end
+        local frame = parent
+        local options = frame and frame.optionsBtn
+        local block = self.footer
+        local total, status = self.total, self.status
+        if not (options and block and total and status) then return end
+        local frameW = frame:GetWidth() or 0
+        local frameLeft = frame:GetLeft()
+        local optLeft = options:GetLeft()
+        local leftInset = 300
+        local gap = 10
         local width
-        local panelLeft = self:GetLeft()
-        local bankLeft = bank:GetLeft()
-        if panelLeft and bankLeft and bankLeft > panelLeft + 40 then
-            width = bankLeft - panelLeft - 16 - 8
+        if optLeft and frameLeft and optLeft > frameLeft + leftInset + gap + 80 then
+            width = optLeft - frameLeft - leftInset - gap
+        elseif frameW > leftInset + 220 then
+            -- Options sits left of Clear: 14px margin + 70 + 6 + 70.
+            width = frameW - (14 + 70 + 6 + 70) - gap - leftInset
+        else
+            width = 360
         end
-        if not width or width < 80 then
-            local panelWidth = self:GetWidth()
-            if panelWidth and panelWidth > 400 then
-                -- 8px gap + bank 110 + 6 + buy 140 + 6 + skip 64 + 12 margin.
-                width = panelWidth - 16 - 346
+        if width < 180 then width = 180 end
+        if width > 520 then width = 520 end
+        block:SetWidth(width)
+        total:SetWidth(width)
+        status:SetWidth(width)
+        local function lineH(fs, fallback)
+            local text = fs:GetText()
+            if not text or text == "" then return 0 end
+            local measured = fs:GetStringHeight()
+            if measured and measured > 4 then return measured end
+            local lines = 1
+            for _ in tostring(text):gmatch("\n") do lines = lines + 1 end
+            return lines * fallback
+        end
+        local totalH = lineH(total, 14)
+        local statusH = lineH(status, 13)
+        local textGap = (totalH > 0 and statusH > 0) and 2 or 0
+        local h = totalH + textGap + statusH
+        if h < 1 then h = 1 end
+        block:SetHeight(h)
+        local shift = 0
+        local bank = self.bankButton
+        local optMidY
+        if options.GetCenter then
+            local _, mid = options:GetCenter()
+            optMidY = mid
+        end
+        local bankBottom = bank and bank.GetBottom and bank:GetBottom()
+        if optMidY and bankBottom then
+            local top = optMidY + h / 2
+            if top > bankBottom - 4 then
+                shift = (bankBottom - 4) - top
             end
+        elseif h > 40 then
+            shift = 20 - h / 2
         end
-        if width and width > 40 then status:SetWidth(width) end
+        block:ClearAllPoints()
+        block:SetPoint("RIGHT", options, "LEFT", -gap, shift)
+        total:ClearAllPoints()
+        status:ClearAllPoints()
+        if totalH > 0 then
+            total:SetPoint("TOPLEFT", block, "TOPLEFT", 0, 0)
+            total:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, 0)
+            total:Show()
+        else
+            total:Hide()
+        end
+        if statusH > 0 then
+            if totalH > 0 then
+                status:SetPoint("TOPLEFT", total, "BOTTOMLEFT", 0, -textGap)
+                status:SetPoint("TOPRIGHT", total, "BOTTOMRIGHT", 0, -textGap)
+            else
+                status:SetPoint("TOPLEFT", block, "TOPLEFT", 0, 0)
+                status:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, 0)
+            end
+            status:Show()
+        else
+            status:Hide()
+        end
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
@@ -2740,7 +2808,6 @@ local function BuildSheet(parent)
     end
 
     function panel:Refresh()
-        self:LayoutStatus()
         local lines = plan and plan.lines or {}
         while #self.rows < #lines do AddPlanRow() end
         local usedBank = false
@@ -2869,6 +2936,7 @@ local function BuildSheet(parent)
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
+        self:LayoutStatus()
     end
 
     function RefreshBuy()
@@ -2990,10 +3058,17 @@ local function BuildSheet(parent)
         end)
     end)
     panel:SetScript("OnShow", function()
+        if panel.footer then panel.footer:Show() end
         panel:Sync()
         if plan then ns.FinishPlan(plan) end
         panel:Refresh()
         RefreshBankButton()
+        SafeAfter(0, function()
+            if panel:IsShown() and panel.LayoutStatus then panel:LayoutStatus() end
+        end)
+    end)
+    panel:HookScript("OnHide", function()
+        if panel.footer then panel.footer:Hide() end
     end)
     ns.auctionSheet = panel
     if ns.ApplyScale then ns.ApplyScale() end
