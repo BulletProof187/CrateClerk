@@ -318,7 +318,6 @@ local function EnsureSplash()
     frame.face = face
     if face.TitleText then
         face.TitleText:SetText("CrateClerk")
-        if ns.UseQuestFont then ns.UseQuestFont(face.TitleText, 16) end
     end
     if ns.PaintBorder then ns.PaintBorder(face) end
     local xclose = face.CloseButton

@@ -542,7 +542,6 @@ local function CreateOptions()
     tinsert(UISpecialFrames, "CrateClerkOptions")
     if panel.TitleText then
         panel.TitleText:SetText("Options")
-        ns.UseQuestFont(panel.TitleText, 16)
     end
     ns.PaintBorder(panel)
 
@@ -1195,8 +1194,7 @@ local HEADER_WARN = { 1, 0.5, 0 } -- |cffff8000
 
 local function PaintHeaderLabel(label, title, warn, justify)
     if not label then return end
-    -- Font first (UseQuestFont also paints cream), then text, then final color.
-    ns.UseQuestFont(label, 12)
+    -- GameFontNormalSmall stays. Gold (or the warning orange) is the only recolor.
     label:SetJustifyH(justify or "RIGHT")
     label:SetText(title or "")
     local c = warn and HEADER_WARN or HEADER_GOLD
@@ -1311,7 +1309,6 @@ end
 function ns.Refresh()
     local frame = ns.frame
     if not (frame and frame:IsShown() and ns.db) then return end
-    if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
     if ns.UpdateHiredWarn then ns.UpdateHiredWarn() end
     local page = ns.db.page or "crates"
     if page ~= "plan" and not PAGES[page] then page = "crates" end
@@ -1566,12 +1563,10 @@ function ns.BuildWindow()
     if frame.TitleText then
         frame.TitleText:SetText("CrateClerk")
     else
-        local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOP", 0, -5)
         title:SetText("CrateClerk")
-        ns.UseQuestFont(title, 16)
     end
-    if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
     ns.PaintBorder(frame)
 
     -- Trade-post intro quests warning: content band above the table, right side (not the close button).

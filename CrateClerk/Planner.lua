@@ -2222,7 +2222,6 @@ local function BuildSheet(parent)
     local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -4)
     title:SetText("Plan and buy")
-    ns.UseQuestFont(title, 16)
 
     local aim = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     aim:SetPoint("TOPLEFT", 16, -36)
@@ -2367,7 +2366,6 @@ local function BuildSheet(parent)
         font:SetWidth(col.width - 6)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText(col.title)
-        ns.UseQuestFont(font, 12)
         font:SetTextColor(1, 0.82, 0)
         x = x + col.width
     end

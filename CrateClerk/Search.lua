@@ -164,7 +164,6 @@ local function CopyPopup()
     tinsert(UISpecialFrames, "CrateClerkCopyPopup")
     if frame.TitleText then
         frame.TitleText:SetText("Copy")
-        if ns.UseQuestFont then ns.UseQuestFont(frame.TitleText, 16) end
     end
     if ns.PaintBorder then ns.PaintBorder(frame) end
 
