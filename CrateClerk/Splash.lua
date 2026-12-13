@@ -51,10 +51,9 @@ ns.SPLASH_NOTES = {
 }
 
 -- Base size (20% larger than the original 420×340).
-local SPLASH_W, SPLASH_H = 504, 436
--- Notes stop above the Show minor patches row; dismiss sits on the line below that row.
-local FOOTER_H = 50
-local DISMISS_BELOW_FACE = 28
+local SPLASH_W, SPLASH_H = 504, 408
+-- Two rows inside the frame: Show minor patches above; dismiss on the footer row with Close.
+local FOOTER_H = 72
 local SCROLL_W = 18
 
 local function VersionTuple(version)
@@ -310,8 +309,8 @@ local function EnsureSplash()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:SetClampedToScreen(true)
-    -- Room below the frame for the dismiss row and the bottom tabs.
-    frame:SetClampRectInsets(0, 0, 0, -(NEWS_TAB_H - NEWS_TAB_TUCK + DISMISS_BELOW_FACE))
+    -- Room below the frame so the bottom tabs stay on screen.
+    frame:SetClampRectInsets(0, 0, 0, -(NEWS_TAB_H - NEWS_TAB_TUCK))
     if frame.SetClipsChildren then frame:SetClipsChildren(false) end
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
@@ -343,10 +342,51 @@ local function EnsureSplash()
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
 
-    -- Footer: Show minor patches stays on the row with Close. Dismiss sits on the line below it.
+    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
+    frame.heading:SetPoint("TOPRIGHT", face, "TOPRIGHT", -18, -36)
+    frame.heading:SetJustifyH("LEFT")
+    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
+
+    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
+    close:SetSize(80, 22)
+    close:SetPoint("BOTTOMRIGHT", -16, 14)
+    close:SetText("Close")
+    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
+    close:SetScript("OnClick", function()
+        if frame.hideBox:GetChecked() and ns.db then
+            ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)
+        end
+        frame:Hide()
+    end)
+    frame.closeBtn = close
+
+    -- Footer row with Close (same place Show minor patches used to sit).
+    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
+    hide:SetSize(18, 18)
+    hide:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, 16)
+    hide:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
+    local hideRegions = { hide:GetRegions() }
+    for i = 1, #hideRegions do
+        local region = hideRegions[i]
+        if region.GetObjectType and region:GetObjectType() == "FontString" then
+            region:Hide()
+        end
+    end
+    local hideLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
+    hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    hideLabel:SetJustifyH("LEFT")
+    hideLabel:SetJustifyV("MIDDLE")
+    hideLabel:SetWordWrap(false)
+    hideLabel:SetText("Don't show until next significant update")
+    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
+    frame.hideBox = hide
+    frame.hideLabel = hideLabel
+
     local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     patch:SetSize(18, 18)
-    patch:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, 16)
+    patch:SetPoint("BOTTOMLEFT", hide, "TOPLEFT", 0, 8)
     patch:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
     local patchRegions = { patch:GetRegions() }
     for i = 1, #patchRegions do
@@ -378,48 +418,6 @@ local function EnsureSplash()
     frame.patchBox = patch
     frame.patchLabel = patchLabel
     frame.fitPatchHit = FitPatchHit
-
-    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
-    frame.heading:SetPoint("TOPRIGHT", face, "TOPRIGHT", -18, -36)
-    frame.heading:SetJustifyH("LEFT")
-    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
-
-    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
-    close:SetSize(80, 22)
-    close:SetPoint("BOTTOMRIGHT", -16, 14)
-    close:SetText("Close")
-    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
-    close:SetScript("OnClick", function()
-        if frame.hideBox:GetChecked() and ns.db then
-            ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)
-        end
-        frame:Hide()
-    end)
-    frame.closeBtn = close
-
-    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
-    hide:SetSize(18, 18)
-    -- Below the footer row (Show minor patches), still inside the splash, above the version tabs.
-    hide:SetPoint("TOPLEFT", face, "BOTTOMLEFT", 14, -6)
-    hide:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
-    local hideRegions = { hide:GetRegions() }
-    for i = 1, #hideRegions do
-        local region = hideRegions[i]
-        if region.GetObjectType and region:GetObjectType() == "FontString" then
-            region:Hide()
-        end
-    end
-    local hideLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
-    hideLabel:SetPoint("RIGHT", face, "RIGHT", -16, 0)
-    hideLabel:SetJustifyH("LEFT")
-    hideLabel:SetJustifyV("MIDDLE")
-    hideLabel:SetWordWrap(false)
-    hideLabel:SetText("Don't show until next significant update")
-    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
-    frame.hideBox = hide
-    frame.hideLabel = hideLabel
 
     local hold = CreateFrame("Frame", nil, face)
     hold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
