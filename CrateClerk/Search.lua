@@ -40,12 +40,22 @@ local function ActiveChatEdit()
     end
 end
 
+-- Forever: ChatFrameUtil.InsertLink is the real call. ChatEdit_InsertLink is its alias.
+local function InsertChatLink(text)
+    if not text or text == "" then return false end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink and ChatFrameUtil.InsertLink(text) then
+        return true
+    end
+    if ChatEdit_InsertLink and ChatEdit_InsertLink(text) then return true end
+    return false
+end
+
 local function PutLinkInEdit(edit, link)
     if not (edit and link) then return false end
     if edit.SetFocus then pcall(edit.SetFocus, edit) end
-    if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return true end
+    if InsertChatLink(link) then return true end
     local bare = link:match("|H(item:[^|]+)|h")
-    if bare and ChatEdit_InsertLink and ChatEdit_InsertLink("|H" .. bare .. "|h") then return true end
+    if bare and InsertChatLink("|H" .. bare .. "|h") then return true end
     if edit.Insert then
         edit:Insert(link)
         return true
@@ -99,10 +109,10 @@ local function SearchAuctionForItem(itemID, link, fallbackName)
     if not itemID then return false end
     if not (ns.AuctionHouseOpen and ns.AuctionHouseOpen()) then return false end
 
-    if link and ChatEdit_InsertLink then
-        if ChatEdit_InsertLink(link) then return true end
+    if link then
+        if InsertChatLink(link) then return true end
         local bare = link:match("|H(item:[^|]+)|h")
-        if bare and ChatEdit_InsertLink("|H" .. bare .. "|h") then return true end
+        if bare and InsertChatLink("|H" .. bare .. "|h") then return true end
     end
 
     local name = (ns.ItemLabel and ns.ItemLabel(itemID, fallbackName)) or fallbackName
@@ -126,14 +136,93 @@ local function SearchAuctionForItem(itemID, link, fallbackName)
     return false
 end
 
-local function OpenChatAndInsert(link)
-    if ChatFrame_OpenChat then
-        pcall(ChatFrame_OpenChat, "")
+-- Plain text only. A raw |Hitem in an addon edit box did not copy on Forever.
+-- Never calls ChatFrame_OpenChat or ChatFrameUtil.OpenChat.
+local function PlainCopyLine(itemID, link, fallbackName)
+    local name = link and link:match("%[(.-)%]")
+    if not name or name == "" then name = fallbackName end
+    if name then name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    if name and (name == "" or tostring(name):match("^item:")) then name = nil end
+    itemID = tonumber(itemID)
+    if name and itemID then return format("%s (%d)", name, itemID) end
+    if itemID then return format("i:%d", itemID) end
+    return name
+end
+
+local function CopyPopup()
+    if ns.copyPopup then return ns.copyPopup end
+    local frame = CreateFrame("Frame", "CrateClerkCopyPopup", UIParent, "BasicFrameTemplateWithInset")
+    frame:SetSize(400, 124)
+    frame:SetPoint("CENTER")
+    frame:SetFrameStrata("DIALOG")
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:SetClampedToScreen(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    tinsert(UISpecialFrames, "CrateClerkCopyPopup")
+    if frame.TitleText then
+        frame.TitleText:SetText("Copy")
+        if ns.UseQuestFont then ns.UseQuestFont(frame.TitleText, 16) end
     end
-    local edit = ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend()
-        or ChatFrame1EditBox
-        or ActiveChatEdit()
-    return PutLinkInEdit(edit, link)
+    if ns.PaintBorder then ns.PaintBorder(frame) end
+
+    local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hint:SetPoint("TOPLEFT", 16, -36)
+    hint:SetText("Not a chat link. Ctrl+C copies this. Esc closes.")
+    if ns.UseQuestFont then ns.UseQuestFont(hint, 12) end
+
+    local shown = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    shown:SetPoint("TOPLEFT", 16, -54)
+    shown:SetWidth(368)
+    shown:SetJustifyH("LEFT")
+    if ns.UseQuestFont then ns.UseQuestFont(shown, 13) end
+    frame.shown = shown
+
+    local edit = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    edit:SetAutoFocus(false)
+    edit:SetPoint("TOPLEFT", 20, -76)
+    edit:SetSize(356, 22)
+    if edit.SetMaxLetters then edit:SetMaxLetters(180) end
+    edit:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        frame:Hide()
+    end)
+    edit:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        frame:Hide()
+    end)
+    frame.edit = edit
+    frame:Hide()
+    ns.copyPopup = frame
+    return frame
+end
+
+local function ShowPlainCopy(itemID, link, fallbackName)
+    local text = PlainCopyLine(itemID, link, fallbackName)
+    if not text or text == "" then return false end
+    text = text:gsub("|", "")
+    if text == "" then return false end
+    local frame = CopyPopup()
+    frame.shown:SetText(text)
+    frame.edit:SetText(text)
+    local got = frame.edit:GetText() or ""
+    if itemID and not got:find(tostring(itemID), 1, true) then
+        frame.edit:SetText(text)
+    end
+    frame:Show()
+    frame.edit:SetFocus()
+    frame.edit:HighlightText()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            if frame:IsShown() and frame.edit then
+                frame.edit:SetFocus()
+                frame.edit:HighlightText()
+            end
+        end)
+    end
+    return true
 end
 
 local function ReadItemInfo(key)
@@ -192,6 +281,7 @@ function ns.ChatEditFocused()
 end
 
 -- Chat only (no AH search). Used for TSM Ctrl-click and TSM Shift when chat is focused.
+-- Focused chat gets a real link. Otherwise a plain name and item id to copy.
 function ns.LinkItemInChat(itemID, fallbackName)
     itemID = tonumber(itemID)
     local link = ns.ItemLink(itemID, fallbackName)
@@ -202,10 +292,10 @@ function ns.LinkItemInChat(itemID, fallbackName)
     end
     local active = ActiveChatEdit()
     if active and PutLinkInEdit(active, link) then return true end
-    return OpenChatAndInsert(link)
+    return ShowPlainCopy(itemID, link, fallbackName)
 end
 
--- Priority: (1) focused chat → insert link, (2) AH open → Forever insert-link / AH search, (3) open chat → insert.
+-- Priority: (1) focused chat → insert link, (2) AH open → insert-link / AH search, (3) plain copy.
 function ns.InsertItemLink(itemID, fallbackName)
     itemID = tonumber(itemID)
     local link = ns.ItemLink(itemID, fallbackName)
@@ -220,7 +310,7 @@ function ns.InsertItemLink(itemID, fallbackName)
 
     if SearchAuctionForItem(itemID, link, fallbackName) then return true end
 
-    if OpenChatAndInsert(link) then return true end
+    if ShowPlainCopy(itemID, link, fallbackName) then return true end
     return false
 end
 
