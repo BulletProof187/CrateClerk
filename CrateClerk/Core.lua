@@ -314,10 +314,6 @@ function ns.Grouped(n)
     return s:sub(1, i) .. out
 end
 
-function ns.DB()
-    return ns.db
-end
-
 local function HalfEven(value)
     local whole = floor(value)
     local frac = value - whole
