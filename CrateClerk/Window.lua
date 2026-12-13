@@ -35,7 +35,7 @@ end
 
 local PAGES = {
     crates = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Crate", width = 156, justify = "LEFT", sort = "name" },
         { key = "level", title = "Lvl", width = 32, sort = "level" },
         { key = "bags", title = "Bags", width = 40, sort = "bags" },
@@ -47,7 +47,7 @@ local PAGES = {
         { key = "each", title = "Per favor", width = 96, sort = "each" },
     },
     writs = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Item", width = 172, justify = "LEFT", sort = "name" },
         { key = "trade", title = "Trade", width = 88, justify = "LEFT", sort = "trade" },
         { key = "rank", title = "Rank", width = 70, justify = "LEFT", sort = "rankOrder" },
@@ -61,7 +61,7 @@ local PAGES = {
           tip = "Less = better. Negative values mean net profit on top of the rep." },
     },
     receipts = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Crate", width = 156, justify = "LEFT", sort = "name" },
         { key = "rank", title = "Rank", width = 72, justify = "LEFT", sort = "rankOrder" },
         { key = "bags", title = "Bags", width = 40, sort = "bags" },
