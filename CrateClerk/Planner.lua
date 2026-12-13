@@ -2529,7 +2529,7 @@ local function BuildSheet(parent)
     -- Totals share the top of the Get from bank row. The version line stays below this band.
     local foot = CreateFrame("Frame", nil, panel)
     foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 34)
-    foot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 16, 2)
+    foot:SetHeight(1)
     if foot.SetClipsChildren then foot:SetClipsChildren(false) end
     foot:Hide()
     panel.footer = foot
@@ -2634,20 +2634,28 @@ local function BuildSheet(parent)
         net:SetWidth(width)
         total:SetWidth(width)
         status:SetWidth(width)
+        -- One path for Favor, Reputation, Profit, and Owned writs. Height is the
+        -- text, not the stretched frame (that reading lifted the block off the buttons).
         local function blockH(fs, linePx)
             local text = fs:GetText()
             if not text or text == "" then return 0 end
-            local explicit = 1
-            for _ in tostring(text):gmatch("\n") do explicit = explicit + 1 end
+            local lines = 1
+            for _ in tostring(text):gmatch("\n") do lines = lines + 1 end
+            if fs.GetNumLines then
+                local n = fs:GetNumLines()
+                if type(n) == "number" and n > lines then lines = n end
+            end
+            local fromLines = lines * linePx + (lines - 1) * 2
             local measured = fs:GetStringHeight() or 0
-            if measured > 4 then return measured end
-            return explicit * linePx + (explicit - 1) * 2
+            -- Accept a real wrap. Reject a height that is the old stretched footer frame.
+            if measured > 4 and measured <= fromLines + linePx * 2 then return measured end
+            return fromLines
         end
         local netH = blockH(net, 17)
         local totalH = blockH(total, 16)
         local statusH = blockH(status, 14)
-        -- Real net used to share Estimate's line spacing (no extra gap). Status sat 2px under that.
-        -- Each of those gaps grows by 2. Empty lines do not keep a gap.
+        -- Real net to Estimate is 6px (2, then 4 more). Status stays 4px under Estimate.
+        -- Wrapped status lines keep the 2px SetSpacing. Empty lines do not keep a gap.
         local y = 0
         local function place(fs, h, gapBefore)
             fs:ClearAllPoints()
@@ -2657,7 +2665,7 @@ local function BuildSheet(parent)
             if h > 0 then y = y + h end
         end
         place(net, netH, 0)
-        place(total, totalH, 2)
+        place(total, totalH, 6)
         place(status, statusH, 4)
         local contentH = y
         if contentH < 1 then contentH = 1 end
@@ -2673,12 +2681,8 @@ local function BuildSheet(parent)
             bandTop = contentH - below
         end
         block:ClearAllPoints()
+        block:SetHeight(contentH)
         block:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 16, bandTop)
-        if version then
-            block:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 12, 6)
-        else
-            block:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 16, 2)
-        end
         local listTop = PLAN_LIST_TOP
         local panelH = self:GetHeight() or 0
         local minRows = 3
