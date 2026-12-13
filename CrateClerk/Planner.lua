@@ -1392,8 +1392,11 @@ end
 
 local function PriceLine(total, unit)
     local line = buy.line
-    local warn = (line.unit and unit > line.unit * 1.25) and "  |cffff4040(above the estimate)|r" or ""
-    return format("%dx %s: %s (%s each).%s", buy.qty, line.name, ns.Coins(total), ns.Coins(unit), warn)
+    local text = format("%dx %s: %s (%s each).", buy.qty, line.name, ns.Coins(total), ns.Coins(unit))
+    if line.unit and unit > line.unit * 1.25 then
+        text = text .. "\n|cffff4040(above the estimate)|r"
+    end
+    return text
 end
 
 local function AskCommodity(prefix)
@@ -2129,7 +2132,17 @@ local function OnCommodity(itemID)
         Status("|cffff4040No " .. line.name .. " for sale. Skip it or try later.|r")
     else
         buy.qty = got
-        buy.note = PriceLine(total, total / got) .. (got < want and format("  |cffff8000(only %d for sale)|r", got) or "")
+        local price = PriceLine(total, total / got)
+        if got < want then
+            local only = format("  |cffff8000(only %d for sale)|r", got)
+            local breakAt = price:find("\n", 1, true)
+            if breakAt then
+                price = price:sub(1, breakAt - 1) .. only .. price:sub(breakAt)
+            else
+                price = price .. only
+            end
+        end
+        buy.note = price
         buy.token = buy.token + 1
         buy.phase = "ready"
         if not PaintStacksBuyStatus(buy.note) then
