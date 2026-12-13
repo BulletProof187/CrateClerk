@@ -2277,7 +2277,7 @@ local function BuildSheet(parent)
     end)
     panel.rep:ClearAllPoints()
     panel.rep:SetPoint("LEFT", panel.favor.label, "RIGHT", 6, 0)
-    panel.profit = MakeRadio(panel, "Everything profitable", 0, 0, function(on)
+    panel.profit = MakeRadio(panel, "Profit", 0, 0, function(on)
         if on then
             if not syncing then SaveShownAim() end
             ns.db.goalKind = "profit"
@@ -2293,7 +2293,7 @@ local function BuildSheet(parent)
     build:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Build list", 1, 0.82, 0)
-        GameTooltip:AddLine("Build a Favor, reputation, or everything-profitable shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
+        GameTooltip:AddLine("Build a Favor, reputation, or Profit shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     build:SetScript("OnLeave", function()
