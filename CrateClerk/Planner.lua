@@ -598,7 +598,7 @@ local function Guard(fn)
 end
 
 local function Blank(kind, goal)
-    return { kind = kind, goal = goal, lines = {}, byID = {}, steps = {}, warnings = {}, outcomes = {} }
+    return { kind = kind, goal = goal, lines = {}, byID = {}, warnings = {}, outcomes = {} }
 end
 
 local function AddOutcome(list, outcome)
@@ -769,9 +769,6 @@ local function CommitCrateFills(list, choice, count)
             },
         })
     end
-    list.favorBought = true
-    list.steps[#list.steps + 1] = format("Fill %dx %s with %dx %s, then hand them to %s: +%d Favor, +%s.",
-        count, choice.crate.name, bundle.count, bundle.label, ns.Vendor("crates"), choice.favor * count, ns.Coins(choice.coin * count))
 end
 
 -- Favor: (1) scan Per-favor order to goal×1.20 (2) re-rank by Real net (3) pick to goal only.
@@ -813,7 +810,6 @@ local function AddFavor(list, favorNeeded)
         end
     end
     if left > 0 then
-        list.short = (list.short or 0) + left
         list.warnings[#list.warnings + 1] = format("The auction house is %d Favor short.", left)
         return false
     end
@@ -943,7 +939,6 @@ local function CommitWrit(list, row)
     end
     list.writs = (list.writs or 0) + 1
     list.repTotal = (list.repTotal or 0) + (row.rep or 0)
-    list.steps[#list.steps + 1] = format("Writ %s: deliver %dx %s for +%d rep.", order.title, order.count, order.label, row.rep)
 end
 
 -- Writ or required item has no positive auction price. Show both sides; do not
@@ -983,7 +978,6 @@ local function CommitReceipts(list, row, count)
     end
     list.receipts = (list.receipts or 0) + count
     list.repTotal = (list.repTotal or 0) + (row.rep or ns.RepOf(ns.RECEIPT_REP) or 0) * count
-    list.steps[#list.steps + 1] = format("Leave %dx %s empty. These get receipts.", count, crate.name)
 end
 
 -- Pool for Everything profitable: positive Real net, plus the next-cheapest Cost-per-rep
@@ -1055,7 +1049,6 @@ function ns.PlanProfit(budgetCopper)
     local pool, gapped = ProfitPool()
     if not pool then
         list.warnings[#list.warnings + 1] = "No profitable writs"
-        list.steps[#list.steps + 1] = "No profitable writs"
         AppendGapWrits(list, gapped)
         return list
     end
@@ -1093,9 +1086,7 @@ function ns.PlanProfit(budgetCopper)
         end
     end
 
-    if (list.writs or 0) > 0 then
-        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    elseif budget and (not livePricesOnly or overBudget) then
+    if (list.writs or 0) == 0 and budget and (not livePricesOnly or overBudget) then
         list.warnings[#list.warnings + 1] = "Budget is too low for any profitable writ."
     end
     AppendGapWrits(list, gapped)
@@ -1218,20 +1209,10 @@ function ns.PlanRep(goal)
     if receipts > 0 then
         local favorNeeded = receipts * ns.RECEIPT_FAVOR
         local have = db.planBalance and (ns.FavorOnHand() or 0) or 0
-        local receiptRep = ns.RepOf(ns.RECEIPT_REP)
-        list.steps[#list.steps + 1] = format("Buy %d %s from %s (%d Favor). Stamp one on each empty crate, then hand them to %s: +%d rep.",
-            receipts, ns.RECEIPT_LABEL, ns.Vendor("scribe"), favorNeeded, ns.Vendor("crates"), receipts * receiptRep)
         AddFavor(list, favorNeeded - have)
-        if list.favorBought then
-            list.steps[#list.steps + 1] = "Hand in the filled crates first. Their Favor pays for the receipts."
-        end
     end
 
-    if (list.writs or 0) > 0 then
-        list.steps[#list.steps + 1] = "Each Craftsman's Writ can be completed once. Finished writs are left out of this list."
-    end
     if left > 0 then
-        list.short = left
         list.warnings[#list.warnings + 1] = format("This list is %d reputation short.", left)
     end
     AppendGapWrits(list, gapped)
@@ -1276,6 +1257,33 @@ function ns.FinishPlan(list)
     return list
 end
 
+-- Same scoring and commit path as the old owned-writs button.
+local function OwnedWritList()
+    local list = Blank("writs", 0)
+    local seen = {}
+    for _, order in ipairs(ns.WRITS or {}) do
+        local writID = ns.WritItemID(order)
+        if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
+            local owned = ns.CountItem(writID) or 0
+            if owned > 0 then
+                seen[writID] = true
+                local row = ns.ScoreWrit and ns.ScoreWrit(order)
+                if row and row.writID then
+                    local writOrder = row.order
+                    local writLive = PlanUnit(row.writID)
+                    local matLive = writOrder and PlanUnit(writOrder.item)
+                    if not writLive or writLive <= 0 or not matLive or matLive <= 0 then
+                        CommitGapWrit(list, row)
+                    else
+                        CommitWrit(list, row)
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
 function ns.BuildPlan()
     local db = ns.db
     local list
@@ -1285,6 +1293,8 @@ function ns.BuildPlan()
         local budget = tonumber(db.planBudgetCopper)
         if not budget or budget <= 0 then budget = nil end
         list = ns.PlanProfit(budget)
+    elseif db.goalKind == "owned" then
+        list = OwnedWritList()
     else
         list = ns.PlanFavor(tonumber(db.planFavorAim))
     end
@@ -1293,7 +1303,9 @@ end
 
 -- Assign the forward-declared Status (do not use `local function` here — that would shadow it as nil).
 Status = function(text)
-    if sheet and sheet.status then sheet.status:SetText(text or "") end
+    if not (sheet and sheet.status) then return end
+    sheet.status:SetText(text or "")
+    if sheet.LayoutStatus then sheet:LayoutStatus() end
 end
 
 -- Plan status stack, top to bottom:
@@ -1380,8 +1392,11 @@ end
 
 local function PriceLine(total, unit)
     local line = buy.line
-    local warn = (line.unit and unit > line.unit * 1.25) and "  |cffff4040(above the estimate)|r" or ""
-    return format("%dx %s: %s (%s each).%s", buy.qty, line.name, ns.Coins(total), ns.Coins(unit), warn)
+    local text = format("%dx %s: %s (%s each).", buy.qty, line.name, ns.Coins(total), ns.Coins(unit))
+    if line.unit and unit > line.unit * 1.25 then
+        text = text .. "\n|cffff4040(above the estimate)|r"
+    end
+    return text
 end
 
 local function AskCommodity(prefix)
@@ -1392,8 +1407,9 @@ local function AskCommodity(prefix)
     Later(PRICE_WAIT, "pricing", (prefix or "") .. " No final price. Click Check price to ask again.", "ready")
 end
 
--- Plan rows are 16px. Proceed scrolls this row to the top of the list when it is off screen.
-local PLAN_ROW_H = 16
+-- Plan rows are 18px so the 14px number face outline is not clipped.
+-- Proceed scrolls this row to the top of the list when it is off screen.
+local PLAN_ROW_H = 18
 
 local function ScrollBuyLineIntoView(line)
     local scroll = sheet and sheet.listScroll
@@ -1551,6 +1567,35 @@ function ns.ComputePlanRealNets(list)
         list.realNetTotal = any and sum or 0
         list.realNetCost = any and costSum or 0
     end
+end
+
+-- Same outcome formula as Real net (coin minus each part's cost), priced from the
+-- Estimate column unit (line.unit). Gap rows are not outcomes, so they stay out
+-- the way Estimate leaves them out. No live ladder and no saved-price fallback.
+-- Nil when nothing can be priced, or any committed outcome is missing a unit.
+local function EstimateNet(list)
+    if not list then return nil, nil end
+    local sum, costSum = 0, 0
+    local saw = false
+    for _, outcome in ipairs(list.outcomes or {}) do
+        saw = true
+        local spent = 0
+        for _, part in ipairs(outcome.parts or {}) do
+            local count = part.count or 0
+            local cost = 0
+            if count > 0 then
+                local line = list.byID and list.byID[part.id]
+                local unit = line and not line.priceGap and line.unit
+                if not unit or unit <= 0 then return nil, nil end
+                cost = unit * count
+            end
+            spent = spent + cost
+        end
+        sum = sum + (outcome.coin or 0) - spent
+        costSum = costSum + spent
+    end
+    if not saw then return nil, nil end
+    return sum, costSum
 end
 
 -- Footer "RoI: N%". N = real net / subtracted cost * 100, nearest whole percent.
@@ -1713,6 +1758,65 @@ local function SettleBudgetPlan()
     if sheet then sheet:Refresh() end
 end
 
+local function WritOutcomePresent(list, writID)
+    for _, outcome in ipairs(list.outcomes or {}) do
+        if outcome.kind == "writ" then
+            for _, part in ipairs(outcome.parts or {}) do
+                if part.id == writID then return true end
+            end
+        end
+    end
+end
+
+-- After the scan loops: a list item that belongs to an incomplete writ, or an
+-- incomplete writ paper the player already has, must bring its other side along.
+local function AddMissingCounterparts(list)
+    if not (list and list.byID and ns.WRITS) then return false end
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
+    local added = false
+    for _, order in ipairs(ns.WRITS) do
+        local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+        if writID and order.item and not ns.WritDone(order, byWrit)
+            and not (ns.IsSkipped and ns.IsSkipped("writs", writID)) then
+            local hasPaper = list.byID[writID] ~= nil
+            local hasMat = list.byID[order.item] ~= nil
+            local owned = ns.OwnsIncompleteWrit and ns.OwnsIncompleteWrit(order, byWrit)
+            if (hasPaper or hasMat or owned) and not WritOutcomePresent(list, writID) then
+                local row = ns.ScoreWrit and ns.ScoreWrit(order)
+                if row and row.writID and not row.skipped then
+                    local missing = false
+                    if not hasPaper then
+                        AddLine(list, writID, 1, order.title, "writ", row.writ or PlanUnit(writID))
+                        missing = true
+                    end
+                    if not hasMat then
+                        AddLine(list, order.item, order.count, order.label, "writ delivery", row.unit or PlanUnit(order.item))
+                        missing = true
+                    end
+                    if missing then
+                        local writLine = list.byID[writID]
+                        if writLine then
+                            writLine.outcomes = writLine.outcomes or {}
+                            writLine.outcomes[#writLine.outcomes + 1] = AddOutcome(list, {
+                                kind = "writ",
+                                coin = row.coin or 0,
+                                parts = {
+                                    { id = writID, count = 1 },
+                                    { id = order.item, count = order.count },
+                                },
+                            })
+                        end
+                        list.writs = (list.writs or 0) + 1
+                        list.repTotal = (list.repTotal or 0) + (row.rep or 0)
+                        added = true
+                    end
+                end
+            end
+        end
+    end
+    return added
+end
+
 local function FinishSurvey()
     survey.on = false
     if not plan then return end
@@ -1780,6 +1884,12 @@ local function FinishSurvey()
     end
     plan.scanned = ((survey.seen or 0) > 0) or HasAnyLadder()
     ApplyLive(plan)
+    -- Loops are finished. Pair incomplete and owned writs, then score the list again.
+    if AddMissingCounterparts(plan) then
+        ns.FinishPlan(plan)
+        plan.scanned = true
+        ApplyLive(plan)
+    end
     local live, missing = 0, {}
     for _, line in ipairs(plan.lines) do
         if line.buy > 0 then
@@ -2051,7 +2161,17 @@ local function OnCommodity(itemID)
         Status("|cffff4040No " .. line.name .. " for sale. Skip it or try later.|r")
     else
         buy.qty = got
-        buy.note = PriceLine(total, total / got) .. (got < want and format("  |cffff8000(only %d for sale)|r", got) or "")
+        local price = PriceLine(total, total / got)
+        if got < want then
+            local only = format("  |cffff8000(only %d for sale)|r", got)
+            local breakAt = price:find("\n", 1, true)
+            if breakAt then
+                price = price:sub(1, breakAt - 1) .. only .. price:sub(breakAt)
+            else
+                price = price .. only
+            end
+        end
+        buy.note = price
         buy.token = buy.token + 1
         buy.phase = "ready"
         if not PaintStacksBuyStatus(buy.note) then
@@ -2108,6 +2228,9 @@ local COLS = {
 }
 local PLAN_ROW_W = 0
 for _, col in ipairs(COLS) do PLAN_ROW_W = PLAN_ROW_W + col.width end
+local PLAN_NUMBER_CELL = {
+    need = true, have = true, buy = true, est = true, live = true, realNet = true,
+}
 
 local function MakeCheck(parent, label, x, y, apply)
     local box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
@@ -2142,31 +2265,8 @@ local function MakeRadio(parent, label, x, y, apply)
     return box
 end
 
-local function StrokeBox(frame, r, g, b, a)
-    a = a or 1
-    local top = frame:CreateTexture(nil, "BORDER")
-    top:SetColorTexture(r, g, b, a)
-    top:SetHeight(1)
-    top:SetPoint("TOPLEFT", 0, 0)
-    top:SetPoint("TOPRIGHT", 0, 0)
-    local bottom = frame:CreateTexture(nil, "BORDER")
-    bottom:SetColorTexture(r, g, b, a)
-    bottom:SetHeight(1)
-    bottom:SetPoint("BOTTOMLEFT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", 0, 0)
-    local left = frame:CreateTexture(nil, "BORDER")
-    left:SetColorTexture(r, g, b, a)
-    left:SetWidth(1)
-    left:SetPoint("TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", 0, 0)
-    local right = frame:CreateTexture(nil, "BORDER")
-    right:SetColorTexture(r, g, b, a)
-    right:SetWidth(1)
-    right:SetPoint("TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", 0, 0)
-end
-
 local function BuildSheet(parent)
+    local BuyReadyWrits
     local panel = CreateFrame("Frame", "CrateClerkPlan", parent)
     panel:SetPoint("TOPLEFT", 12, -32)
     panel:SetPoint("BOTTOMRIGHT", -12, 48)
@@ -2176,7 +2276,6 @@ local function BuildSheet(parent)
     local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -4)
     title:SetText("Plan and buy")
-    ns.UseQuestFont(title, 16)
 
     local aim = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     aim:SetPoint("TOPLEFT", 16, -36)
@@ -2189,7 +2288,7 @@ local function BuildSheet(parent)
     edit:SetMaxLetters(24)
     panel.edit = edit
 
-    -- One row (mutual exclusive radios): Favor | Reputation | Everything profitable | Build.
+    -- Radios and Build list sit on the line under the aim box. Ignore bags / bank / Restock stay on the right.
     local syncing = false
     local function SaveShownAim()
         local kind = ns.db.goalKind or "favor"
@@ -2199,13 +2298,12 @@ local function BuildSheet(parent)
                 local copper = ns.ParseMoney(raw)
                 if copper and copper > 0 then ns.db.planBudgetCopper = copper end
             end
-        else
+        elseif kind == "rep" then
             local goal = tonumber(edit:GetText())
-            if ns.db.goalKind == "rep" then
-                ns.db.planRepAim = (goal and goal > 0) and goal or nil
-            else
-                ns.db.planFavorAim = (goal and goal > 0) and goal or nil
-            end
+            ns.db.planRepAim = (goal and goal > 0) and goal or nil
+        elseif kind == "favor" then
+            local goal = tonumber(edit:GetText())
+            ns.db.planFavorAim = (goal and goal > 0) and goal or nil
         end
     end
     panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
@@ -2216,7 +2314,7 @@ local function BuildSheet(parent)
         panel:Sync()
     end)
     panel.favor:ClearAllPoints()
-    panel.favor:SetPoint("LEFT", edit, "RIGHT", 8, 0)
+    panel.favor:SetPoint("TOPLEFT", 16, -56)
     panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
         if on then
             if not syncing then SaveShownAim() end
@@ -2226,7 +2324,7 @@ local function BuildSheet(parent)
     end)
     panel.rep:ClearAllPoints()
     panel.rep:SetPoint("LEFT", panel.favor.label, "RIGHT", 6, 0)
-    panel.profit = MakeRadio(panel, "Everything profitable", 0, 0, function(on)
+    panel.profit = MakeRadio(panel, "Profit", 0, 0, function(on)
         if on then
             if not syncing then SaveShownAim() end
             ns.db.goalKind = "profit"
@@ -2235,15 +2333,32 @@ local function BuildSheet(parent)
     end)
     panel.profit:ClearAllPoints()
     panel.profit:SetPoint("LEFT", panel.rep.label, "RIGHT", 6, 0)
+    panel.owned = MakeRadio(panel, "Owned writs", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "owned"
+        end
+        panel:Sync()
+    end)
+    panel.owned:ClearAllPoints()
+    panel.owned:SetPoint("LEFT", panel.profit.label, "RIGHT", 6, 0)
+    panel.owned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Owned writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.owned:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     local build = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     build:SetSize(90, 22)
-    build:SetPoint("LEFT", panel.profit.label, "RIGHT", 8, 0)
+    build:SetPoint("LEFT", panel.owned.label, "RIGHT", 8, 0)
     build:SetText("Build list")
-    ns.UseButtonFont(build:GetFontString(), 11)
     build:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Build list", 1, 0.82, 0)
-        GameTooltip:AddLine("Build a Favor, reputation, or everything-profitable shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
+        GameTooltip:AddLine("Build a Favor, reputation, Profit, or Owned writs shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     build:SetScript("OnLeave", function()
@@ -2281,47 +2396,23 @@ local function BuildSheet(parent)
     end)
     panel.inv = inv
 
-    panel.writs = MakeCheck(panel, "Include writs", 16, -52, function(on) ns.db.planWrits = on end)
-    panel.receipts = MakeCheck(panel, "Include receipts", 140, -52, function(on) ns.db.planReceipts = on end)
-    panel.balance = MakeCheck(panel, "Count Favor on hand", 300, -52, function(on) ns.db.planBalance = on end)
+    panel.writs = MakeCheck(panel, "Include writs", 16, -78, function(on) ns.db.planWrits = on end)
+    panel.receipts = MakeCheck(panel, "Include receipts", 140, -78, function(on) ns.db.planReceipts = on end)
+    panel.balance = MakeCheck(panel, "Count Favor on hand", 300, -78, function(on) ns.db.planBalance = on end)
     -- aim label kept for Sync show/hide with the goal edit when Everything profitable is on.
     panel.aim = aim
 
-    -- Writ materials controls in their own box.
-    local writBox = CreateFrame("Frame", nil, panel)
-    writBox:SetSize(216, 30)
-    writBox:SetPoint("TOPLEFT", 14, -74)
-    StrokeBox(writBox, 0.62, 0.55, 0.32, 1)
-    local writFill = writBox:CreateTexture(nil, "BACKGROUND")
-    writFill:SetAllPoints()
-    writFill:SetColorTexture(0.16, 0.15, 0.12, 0.55)
-    panel.writBox = writBox
-
-    panel.readyWrits = CreateFrame("Button", nil, writBox, "UIPanelButtonTemplate")
-    panel.readyWrits:SetSize(200, 20)
-    panel.readyWrits:SetPoint("LEFT", writBox, "LEFT", 6, 0)
-    panel.readyWrits:SetText("Buy items for owned writs")
-    ns.UseButtonFont(panel.readyWrits:GetFontString(), 10)
-    panel.readyWrits:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Buy items for owned writs", 1, 0.82, 0)
-        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    panel.readyWrits:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
     -- +dupes removed: writs are one-time; each unfinished title is counted once.
     panel.dupes = nil
 
+    local PLAN_LIST_TOP = 126
     local x = 16
     for _, col in ipairs(COLS) do
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        font:SetPoint("TOPLEFT", x, -112)
+        font:SetPoint("TOPLEFT", x, -108)
         font:SetWidth(col.width - 6)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText(col.title)
-        ns.UseQuestFont(font, 12)
         font:SetTextColor(1, 0.82, 0)
         x = x + col.width
     end
@@ -2338,18 +2429,30 @@ local function BuildSheet(parent)
         bar:SetPoint("TOPRIGHT", hold, "TOPRIGHT", 0, -16)
         bar:SetPoint("BOTTOMRIGHT", hold, "BOTTOMRIGHT", 0, 16)
         bar:SetMinMaxValues(0, 0)
-        bar:SetValueStep(16)
+        bar:SetValueStep(PLAN_ROW_H)
         bar:SetValue(0)
         bar:Hide()
+        local function RowScroll(value, maxScroll)
+            value = value or 0
+            maxScroll = maxScroll or 0
+            local stepped = floor(value / PLAN_ROW_H + 0.5) * PLAN_ROW_H
+            if stepped < 0 then stepped = 0 end
+            if stepped > maxScroll then stepped = maxScroll end
+            return stepped
+        end
         bar:SetScript("OnValueChanged", function(self, value)
-            scroll:SetVerticalScroll(value or 0)
+            local _, maxScroll = self:GetMinMaxValues()
+            local stepped = RowScroll(value, maxScroll)
+            if abs((value or 0) - stepped) > 0.5 then
+                self:SetValue(stepped)
+                return
+            end
+            scroll:SetVerticalScroll(stepped)
         end)
         scroll:EnableMouseWheel(true)
         scroll:SetScript("OnMouseWheel", function(self, delta)
             local _, maxScroll = bar:GetMinMaxValues()
-            maxScroll = maxScroll or 0
-            local next = max(0, min(maxScroll, (bar:GetValue() or 0) - delta * 24))
-            bar:SetValue(next)
+            bar:SetValue(RowScroll((bar:GetValue() or 0) - delta * PLAN_ROW_H, maxScroll or 0))
         end)
         local function SyncBar()
             local range = max(scroll:GetVerticalScrollRange() or 0, 0)
@@ -2375,9 +2478,9 @@ local function BuildSheet(parent)
     end
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
-    listHold:SetPoint("TOPLEFT", 16, -130)
-    -- Bottom sits just above Estimate. The writ-by-writ steps list used to live in that gap.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
+    listHold:SetPoint("TOPLEFT", 16, -PLAN_LIST_TOP)
+    -- Bottom is moved in LayoutStatus so the list ends on a whole row, just above the button row.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 40)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2402,7 +2505,11 @@ local function BuildSheet(parent)
             font:SetWidth(col.width - 6)
             font:SetJustifyH(col.justify or "RIGHT")
             font:SetWordWrap(false)
-            ns.UseQuestFont(font, 12)
+            if PLAN_NUMBER_CELL[col.key] and NumberFontNormalRight then
+                font:SetFontObject(NumberFontNormalRight)
+            else
+                ns.UseQuestFont(font, 12)
+            end
             row.cells[col.key] = font
             cx = cx + col.width
         end
@@ -2448,20 +2555,34 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    panel.total:SetPoint("BOTTOMLEFT", 16, 72)
+    -- Totals share the top of the Get from bank row. The version line stays below this band.
+    local foot = CreateFrame("Frame", nil, panel)
+    foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 34)
+    foot:SetHeight(1)
+    if foot.SetClipsChildren then foot:SetClipsChildren(false) end
+    foot:Hide()
+    panel.footer = foot
+    -- Real net sits above Estimate. One point larger than that line; same face.
+    panel.net = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.net:SetJustifyH("LEFT")
+    panel.net:SetJustifyV("TOP")
+    ns.UseQuestFont(panel.net, 13)
+    panel.total = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.total:SetJustifyH("LEFT")
+    panel.total:SetJustifyV("TOP")
     ns.UseQuestFont(panel.total, 12)
-    panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    -- Top line is "AH scan started." or the open-AH line. Later lines grow downward, left of the buttons.
-    panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 66)
+    panel.status = foot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.status:SetJustifyH("LEFT")
     panel.status:SetJustifyV("TOP")
-    -- AH scan started, open-AH, "N stacks to buy.", Lowest. Still left of the buttons.
-    panel.status:SetHeight(66)
     ns.UseQuestFont(panel.status, 11)
+    -- Two extra pixels between every line in this block, including wrapped status lines.
+    if panel.net.SetSpacing then panel.net:SetSpacing(2) end
+    if panel.total.SetSpacing then panel.total:SetSpacing(2) end
+    if panel.status.SetSpacing then panel.status:SetSpacing(2) end
+    if panel.net.SetWordWrap then panel.net:SetWordWrap(true) end
+    if panel.total.SetWordWrap then panel.total:SetWordWrap(true) end
     if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
     if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
-    panel.status:SetWidth(400)
     local skip = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     skip:SetSize(64, 22)
     skip:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -2504,16 +2625,31 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    -- Status stays left of the buttons. Wrapped lines grow down inside that column.
+    -- Totals sit left of Get from bank. The block grows upward, by whole list rows,
+    -- until every totals line and status line fits above the version line.
     function panel:LayoutStatus()
-        local status = self.status
+        local block = self.footer
+        local net, total, status = self.net, self.total, self.status
         local bank = self.bankButton
-        if not status or not bank then return end
+        if not (block and net and total and status) then return end
+        local buttonTop = 12 + 22
+        local panelBottom = self:GetBottom()
+        local bankTop = bank and bank:GetTop()
+        if panelBottom and bankTop then
+            buttonTop = bankTop - panelBottom
+        end
         local width
         local panelLeft = self:GetLeft()
-        local bankLeft = bank:GetLeft()
-        if panelLeft and bankLeft and bankLeft > panelLeft + 40 then
-            width = bankLeft - panelLeft - 16 - 8
+        local limitLeft = bank and bank:GetLeft()
+        local use = ns.useButton
+        if use and use:IsShown() and use:GetLeft() then
+            local useLeft = use:GetLeft()
+            if useLeft and (not limitLeft or useLeft < limitLeft) then
+                limitLeft = useLeft
+            end
+        end
+        if panelLeft and limitLeft and limitLeft > panelLeft + 40 then
+            width = limitLeft - panelLeft - 16 - 8
         end
         if not width or width < 80 then
             local panelWidth = self:GetWidth()
@@ -2522,7 +2658,73 @@ local function BuildSheet(parent)
                 width = panelWidth - 16 - 346
             end
         end
-        if width and width > 40 then status:SetWidth(width) end
+        if not width or width < 40 then width = 400 end
+        block:SetWidth(width)
+        net:SetWidth(width)
+        total:SetWidth(width)
+        status:SetWidth(width)
+        -- One path for Favor, Reputation, Profit, and Owned writs. Height is the
+        -- text, not the stretched frame (that reading lifted the block off the buttons).
+        local function blockH(fs, linePx)
+            local text = fs:GetText()
+            if not text or text == "" then return 0 end
+            local lines = 1
+            for _ in tostring(text):gmatch("\n") do lines = lines + 1 end
+            if fs.GetNumLines then
+                local n = fs:GetNumLines()
+                if type(n) == "number" and n > lines then lines = n end
+            end
+            local fromLines = lines * linePx + (lines - 1) * 2
+            local measured = fs:GetStringHeight() or 0
+            -- Accept a real wrap. Reject a height that is the old stretched footer frame.
+            if measured > 4 and measured <= fromLines + linePx * 2 then return measured end
+            return fromLines
+        end
+        local netH = blockH(net, 17)
+        local totalH = blockH(total, 16)
+        local statusH = blockH(status, 14)
+        -- Real net to Estimate is 6px (2, then 4 more). Status stays 4px under Estimate.
+        -- Wrapped status lines keep the 2px SetSpacing. Empty lines do not keep a gap.
+        local y = 0
+        local function place(fs, h, gapBefore)
+            fs:ClearAllPoints()
+            if h > 0 and y > 0 then y = y + gapBefore end
+            fs:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -y)
+            fs:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, -y)
+            if h > 0 then y = y + h end
+        end
+        place(net, netH, 0)
+        place(total, totalH, 6)
+        place(status, statusH, 4)
+        local contentH = y
+        if contentH < 1 then contentH = 1 end
+        local version = parent.version
+        local below = 0
+        if version and version:GetTop() and panelBottom then
+            below = panelBottom - (version:GetTop() + 6)
+        end
+        if below < 0 then below = 0 end
+        -- At least the button row. Taller text moves the top up so nothing is cut off.
+        local bandTop = buttonTop
+        if contentH > buttonTop + below then
+            bandTop = contentH - below
+        end
+        block:ClearAllPoints()
+        block:SetHeight(contentH)
+        block:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 16, bandTop)
+        local listTop = PLAN_LIST_TOP
+        local panelH = self:GetHeight() or 0
+        local minRows = 3
+        local minBottom = bandTop + 4
+        if panelH > listTop + PLAN_ROW_H then
+            local maxRows = floor((panelH - listTop - 4) / PLAN_ROW_H)
+            if maxRows < 1 then maxRows = 1 end
+            local rowsForText = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
+            if rowsForText < minRows then rowsForText = minRows end
+            if rowsForText > maxRows then rowsForText = maxRows end
+            local bottom = panelH - listTop - rowsForText * PLAN_ROW_H
+            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
+        end
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
@@ -2545,17 +2747,24 @@ local function BuildSheet(parent)
         local db = ns.db
         local book = ns.PriceBook()
         local kind = db.goalKind or "favor"
-        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" then kind = "favor" end
+        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then kind = "favor" end
         self.favor:SetChecked(kind == "favor")
         self.rep:SetChecked(kind == "rep")
         self.profit:SetChecked(kind == "profit")
+        self.owned:SetChecked(kind == "owned")
         local rep = kind == "rep"
         local profit = kind == "profit"
+        local owned = kind == "owned"
         self.writs:SetShown(rep)
         self.receipts:SetShown(rep)
         self.balance:SetShown(rep)
-        self.aim:Show()
-        self.edit:Show()
+        if owned then
+            self.aim:Hide()
+            self.edit:Hide()
+        else
+            self.aim:Show()
+            self.edit:Show()
+        end
         if profit then
             self.aim:SetText("Budget:")
             self.edit:SetNumeric(false)
@@ -2624,6 +2833,10 @@ local function BuildSheet(parent)
         statusScanStarted = false
         statusAhOpen = false
         statusTail = ""
+        if ns.db.goalKind == "owned" then
+            BuyReadyWrits()
+            return
+        end
         if ns.db.goalKind == "profit" then
             local raw = (edit:GetText() or ""):match("^%s*(.-)%s*$") or ""
             if raw == "" then
@@ -2690,7 +2903,6 @@ local function BuildSheet(parent)
     end
 
     function panel:Refresh()
-        self:LayoutStatus()
         local lines = plan and plan.lines or {}
         while #self.rows < #lines do AddPlanRow() end
         local usedBank = false
@@ -2793,32 +3005,42 @@ local function BuildSheet(parent)
         self:PaintBuyHighlight()
         self.content:SetHeight(max(#lines * PLAN_ROW_H, 1))
         if not plan then
+            self.net:SetText("")
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
-            local footer = format("Estimate: %s", ns.Coins(plan.total))
+            local head = format("Estimate: %s", ns.Coins(plan.total))
             if plan.scanned then
-                footer = footer .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
+                head = head .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
             end
             if (plan.repTotal or 0) > 0 then
                 local repText = ns.Grouped and ns.Grouped(plan.repTotal) or tostring(plan.repTotal)
-                footer = footer .. format("    Rep: +%s", repText)
+                head = head .. format("    Rep: +%s", repText)
             end
-            if not plan.scanned then
-                footer = footer .. "    Real net profit: |cff808080—|r"
-            elseif plan.realNetTotal ~= nil then
+            local netLine
+            local ahOpen = ns.AuctionHouseOpen and ns.AuctionHouseOpen()
+            if plan.scanned and ahOpen and plan.realNetTotal ~= nil then
                 local net = plan.realNetTotal
                 local label = net < 0 and "Real net loss:" or "Real net profit:"
-                footer = footer .. "    " .. label .. " " .. ns.Coins(net, nil, true)
-                footer = footer .. RoISuffix(net, plan.realNetCost)
+                netLine = label .. " " .. ns.Coins(net, nil, true) .. RoISuffix(net, plan.realNetCost)
+            elseif plan.scanned and ahOpen then
+                netLine = "Real net profit: |cff808080no prices|r"
             else
-                footer = footer .. "    Real net profit: |cff808080no prices|r"
+                local net, cost = EstimateNet(plan)
+                if net == nil then
+                    netLine = "Estimate net profit: |cff808080—|r"
+                else
+                    local label = net < 0 and "Estimate net loss:" or "Estimate net profit:"
+                    netLine = label .. " " .. ns.Coins(net, nil, true) .. RoISuffix(net, cost)
+                end
             end
-            self.total:SetText(footer)
+            self.net:SetText(netLine)
+            self.total:SetText(head)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
+        self:LayoutStatus()
     end
 
     function RefreshBuy()
@@ -2866,31 +3088,10 @@ local function BuildSheet(parent)
         RefreshBankButton()
     end
 
-    local function BuyReadyWrits()
+    function BuyReadyWrits()
         -- Owned unfinished writs only; each title once. Same CommitWrit outcomes as Build list
         -- so Real net (coin − writ − mats via PlanUnit / RealNetPriceOf) is computed.
-        local list = Blank("writs", 0)
-        local seen = {}
-        for _, order in ipairs(ns.WRITS or {}) do
-            local writID = ns.WritItemID(order)
-            if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
-                local owned = ns.CountItem(writID) or 0
-                if owned > 0 then
-                    seen[writID] = true
-                    local row = ns.ScoreWrit and ns.ScoreWrit(order)
-                    if row and row.writID then
-                        local writOrder = row.order
-                        local writLive = PlanUnit(row.writID)
-                        local matLive = writOrder and PlanUnit(writOrder.item)
-                        if not writLive or writLive <= 0 or not matLive or matLive <= 0 then
-                            CommitGapWrit(list, row)
-                        else
-                            CommitWrit(list, row)
-                        end
-                    end
-                end
-            end
-        end
+        local list = OwnedWritList()
         if #list.lines == 0 then
             Status("No unfinished writ items in your bags to buy materials for.")
             return
@@ -2929,7 +3130,6 @@ local function BuildSheet(parent)
         self:ClearFocus()
         Guard(function() panel:Make() end)
     end)
-    panel.readyWrits:SetScript("OnClick", function() Guard(BuyReadyWrits) end)
     buyButton:SetScript("OnClick", function()
         Guard(function()
             if ns.PriceBook() == "TSM" then
@@ -2940,10 +3140,17 @@ local function BuildSheet(parent)
         end)
     end)
     panel:SetScript("OnShow", function()
+        if panel.footer then panel.footer:Show() end
         panel:Sync()
         if plan then ns.FinishPlan(plan) end
         panel:Refresh()
         RefreshBankButton()
+        SafeAfter(0, function()
+            if panel:IsShown() and panel.LayoutStatus then panel:LayoutStatus() end
+        end)
+    end)
+    panel:HookScript("OnHide", function()
+        if panel.footer then panel.footer:Hide() end
     end)
     ns.auctionSheet = panel
     if ns.ApplyScale then ns.ApplyScale() end

@@ -1,76 +1,16 @@
--- Dark window with the rounded border picture. Bottom tabs stay real tabs.
+-- Default Blizzard frame (BasicFrameTemplateWithInset). Bottom tabs stay real tabs.
 -- Shift/Ctrl row clicks: chat link or AH search by itemID (same on every tab).
 local ADDON, ns = ...
 
 local format = string.format
 local UNKNOWN = "|cffb4b4bc??|r"
 local DIM = "|cffb4b4bc-|r"
-local ROW_H, HEAD_H = 16, 18
+local ROW_H, HEAD_H = 18, 18
 local FILTER_H = 22
 local FILTER_HINT = "Filter by name or related items"
-local BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local CORNER = 14
-
+-- The frame already inherits BasicFrameTemplateWithInset (rock, title tile, marble inset, close).
+-- Leave that art in place. Call sites still invoke this so a later skin is one function.
 function ns.PaintBorder(frame)
-    if frame.clerkEdge then return end
-    local existing = { frame:GetRegions() }
-    for i = 1, #existing do
-        local region = existing[i]
-        if region.GetObjectType and region:GetObjectType() == "Texture" then
-            region:Hide()
-        end
-    end
-    if frame.Inset and frame.Inset.Hide then frame.Inset:Hide() end
-    if frame.SetBackdrop then pcall(frame.SetBackdrop, frame, nil) end
-    local close = frame.CloseButton
-    if not close and frame.GetName and frame:GetName() then
-        close = _G[frame:GetName() .. "Close"]
-    end
-    local kids = { frame:GetChildren() }
-    for i = 1, #kids do
-        local child = kids[i]
-        local kind = child.GetObjectType and child:GetObjectType()
-        if child ~= close and kind ~= "Button" and child.Hide then child:Hide() end
-    end
-
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local function piece(coords, point, rel, relPoint, x, y)
-        local tex = frame:CreateTexture(nil, "BACKGROUND")
-        tex:SetTexture(BORDER)
-        if tex.SetHorizTile then tex:SetHorizTile(false) end
-        if tex.SetVertTile then tex:SetVertTile(false) end
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-        tex:SetVertexColor(1, 1, 1)
-        tex:SetPoint(point, rel, relPoint, x, y)
-        return tex
-    end
-    local tl = piece({ u0, u1, u0, u1 }, "TOPLEFT", frame, "TOPLEFT", 0, 0)
-    tl:SetSize(CORNER, CORNER)
-    local tr = piece({ u2, u3, u0, u1 }, "TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    tr:SetSize(CORNER, CORNER)
-    local bl = piece({ u0, u1, u2, u3 }, "BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(CORNER, CORNER)
-    local br = piece({ u2, u3, u2, u3 }, "BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    br:SetSize(CORNER, CORNER)
-    local top = piece({ u1, u2, u0, u1 }, "TOPLEFT", tl, "TOPRIGHT", 0, 0)
-    top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT", 0, 0)
-    local bottom = piece({ u1, u2, u2, u3 }, "TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
-    local left = piece({ u0, u1, u1, u2 }, "TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local right = piece({ u2, u3, u1, u2 }, "TOPLEFT", tr, "BOTTOMLEFT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 }, "TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
-    center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT", 0, 0)
-    frame.clerkEdge = true
-    if frame.TitleText then
-        frame.TitleText:ClearAllPoints()
-        frame.TitleText:SetPoint("TOP", 0, -16)
-    end
-    frame:HookScript("OnShow", function(self)
-        if self.Inset and self.Inset.Hide then self.Inset:Hide() end
-        if self.NineSlice and self.NineSlice.Hide then self.NineSlice:Hide() end
-    end)
 end
 
 -- Writs-tab row wash: same RGB as Tips.lua ns.WRIT_TINT overlays; stronger alpha over stripes.
@@ -95,7 +35,7 @@ end
 
 local PAGES = {
     crates = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Crate", width = 156, justify = "LEFT", sort = "name" },
         { key = "level", title = "Lvl", width = 32, sort = "level" },
         { key = "bags", title = "Bags", width = 40, sort = "bags" },
@@ -107,7 +47,7 @@ local PAGES = {
         { key = "each", title = "Per favor", width = 96, sort = "each" },
     },
     writs = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Item", width = 172, justify = "LEFT", sort = "name" },
         { key = "trade", title = "Trade", width = 88, justify = "LEFT", sort = "trade" },
         { key = "rank", title = "Rank", width = 70, justify = "LEFT", sort = "rankOrder" },
@@ -121,7 +61,7 @@ local PAGES = {
           tip = "Less = better. Negative values mean net profit on top of the rep." },
     },
     receipts = {
-        { key = "skip", title = "Skip", width = 32 },
+        { key = "skip", title = "", width = 32 },
         { key = "name", title = "Crate", width = 156, justify = "LEFT", sort = "name" },
         { key = "rank", title = "Rank", width = 72, justify = "LEFT", sort = "rankOrder" },
         { key = "bags", title = "Bags", width = 40, sort = "bags" },
@@ -602,7 +542,6 @@ local function CreateOptions()
     tinsert(UISpecialFrames, "CrateClerkOptions")
     if panel.TitleText then
         panel.TitleText:SetText("Options")
-        ns.UseQuestFont(panel.TitleText, 16)
     end
     ns.PaintBorder(panel)
 
@@ -1128,7 +1067,6 @@ local function EnsureRow(index)
     row.cells = {}
     for i = 1, 12 do
         local font = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        ns.UseQuestFont(font, 12)
         font:SetWordWrap(false)
         row.cells[i] = font
     end
@@ -1174,6 +1112,19 @@ local function EnsureRow(index)
     return row
 end
 
+local NUMBER_CELL = {
+    empty = true, fill = true, coin = true, each = true,
+    writ = true, materials = true, sum = true, net = true, receipt = true,
+}
+
+local function ApplyCellFont(font, key)
+    if NUMBER_CELL[key] and NumberFontNormalRight then
+        font:SetFontObject(NumberFontNormalRight)
+        return
+    end
+    ns.UseQuestFont(font, 12)
+end
+
 local function PlaceCells(row, cols)
     local x = 0
     for i, col in ipairs(cols) do
@@ -1181,6 +1132,7 @@ local function PlaceCells(row, cols)
         font:ClearAllPoints()
         font:SetPoint("LEFT", x + 2, 0)
         font:SetWidth(col.width - 4)
+        ApplyCellFont(font, col.key)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText("")
         font:Show()
@@ -1255,8 +1207,7 @@ local HEADER_WARN = { 1, 0.5, 0 } -- |cffff8000
 
 local function PaintHeaderLabel(label, title, warn, justify)
     if not label then return end
-    -- Font first (UseQuestFont also paints cream), then text, then final color.
-    ns.UseQuestFont(label, 12)
+    -- GameFontNormalSmall stays. Gold (or the warning orange) is the only recolor.
     label:SetJustifyH(justify or "RIGHT")
     label:SetText(title or "")
     local c = warn and HEADER_WARN or HEADER_GOLD
@@ -1297,96 +1248,22 @@ end
 
 local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
 
--- Bottom tabs use the news-window border slices. Shorter than the old character
--- tabs, one shared width wide enough for the longest label. They sit a little
--- below the frame and draw behind it, the same way news tabs sit behind the
--- splash. The top still tucks under the window border. Active face is a bit
--- brighter with a gold label.
-local MAIN_TAB_H = 36
-local MAIN_TAB_OVERLAP = 12
-local MAIN_TAB_DROP = 8
-local MAIN_TAB_GAP = -10
-local MAIN_TAB_EDGE = 14
-local MAIN_TAB_BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
-
-local function BuildMainTabFace(tab)
-    if tab.clerkFace then return end
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local parts = {}
-    local function piece(coords)
-        local tex = tab:CreateTexture(nil, "BACKGROUND")
-        tex:SetTexture(MAIN_TAB_BORDER)
-        if tex.SetHorizTile then tex:SetHorizTile(false) end
-        if tex.SetVertTile then tex:SetVertTile(false) end
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-        tex:SetVertexColor(1, 1, 1)
-        tex.clerkTab = true
-        parts[#parts + 1] = tex
-        return tex
-    end
-    local bl = piece({ u0, u1, u2, u3 })
-    bl:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
-    local br = piece({ u2, u3, u2, u3 })
-    br:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
-    br:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
-    local bottom = piece({ u1, u2, u2, u3 })
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
-    local left = piece({ u0, u1, u1, u2 })
-    left:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local right = piece({ u2, u3, u1, u2 })
-    right:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMLEFT", br, "TOPLEFT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 })
-    center:SetPoint("TOPLEFT", tab, "TOPLEFT", MAIN_TAB_EDGE, 0)
-    center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT", 0, 0)
-    tab.clerkParts = parts
-    tab.clerkFace = true
-end
-
--- Launch width of every bottom tab. First paint uses the 108px text floor
--- ("Plan and buy" before the font has been drawn). 152 added the two 14px
--- corners and 16px of side padding on top of that, and PanelTemplates_TabResize
--- adds another 20 once the font is on screen. Neither belongs in the tab.
--- 4px of side inset keeps the label off the edges; the corners stay 14px art.
+-- Bottom tabs keep CharacterFrameTabButtonTemplate (else PanelTabButtonTemplate).
+-- One shared width. The template font fits "Plan and buy" at 108px; do not let
+-- PanelTemplates_TabResize grow a single tab. Selected gold comes from PanelTemplates_SetTab.
+local MAIN_TAB_H = 32
+local MAIN_TAB_TUCK = 2
+local MAIN_TAB_GAP = -16
 local MAIN_TAB_W = 108
 
 local function MainTabWidth()
     return MAIN_TAB_W
 end
 
-local function MainTabLabelBox(width)
-    return math.max(width - 8, 24)
-end
-
-local function FitMainTabLabel(tab, width)
-    local text = tab.GetFontString and tab:GetFontString()
-    if not text then return end
-    text:ClearAllPoints()
-    text:SetPoint("CENTER", tab, "CENTER", 0, 1)
-    text:SetWordWrap(false)
-    text:SetJustifyH("CENTER")
-    -- Font first, then the box. SetFont after SetWidth drops the constraint,
-    -- and the button then grows to the laid-out string.
-    ns.UseQuestFont(text, 12)
-    text:SetWidth(MainTabLabelBox(width))
-    local selected = PAGE_INDEX[ns.db and ns.db.page or "crates"] or 1
-    if tab:GetID() == selected then
-        text:SetTextColor(1, 0.82, 0)
-    else
-        text:SetTextColor(1, 0.965, 0.878)
-    end
-end
-
 -- PanelTemplates_TabResize (and any later SetWidth) must not stick.
 local function HoldMainTabWidth(frame, tab)
     if tab._clerkHold then return end
     tab._clerkHold = true
-    tab:UnregisterAllEvents()
-    tab:SetScript("OnEvent", nil)
-    tab:SetScript("OnShow", nil)
     tab:HookScript("OnSizeChanged", function(self)
         local width = frame.mainTabWidth
         if not width or self._clerkSizing then return end
@@ -1395,7 +1272,6 @@ local function HoldMainTabWidth(frame, tab)
             return
         end
         self._clerkSizing = true
-        FitMainTabLabel(self, width)
         self:SetSize(width, MAIN_TAB_H)
         self._clerkSizing = false
     end)
@@ -1417,29 +1293,15 @@ local function PaintTabs(frame)
     frame.mainTabWidth = width
     StackMainTabs(frame)
     for i, tab in ipairs(frame.tabs) do
-        BuildMainTabFace(tab)
         if frame.tabHost then
             tab:SetFrameLevel((frame.tabHost:GetFrameLevel() or 1) + i)
         end
-        local regions = { tab:GetRegions() }
-        for n = 1, #regions do
-            local region = regions[n]
-            if region.GetObjectType and region:GetObjectType() == "Texture" and not region.clerkTab then
-                region:Hide()
-            end
-        end
-        local active = i == selected
-        local tint = active and 1.4 or 1
-        local parts = tab.clerkParts
-        if parts then
-            for n = 1, #parts do
-                parts[n]:SetVertexColor(tint, tint, tint, 1)
-                parts[n]:Show()
-            end
-        end
-        FitMainTabLabel(tab, width)
-        -- After the label. A font change above can resize the button.
         tab:SetSize(width, MAIN_TAB_H)
+        if i == selected then
+            if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, tab) end
+        elseif PanelTemplates_DeselectTab then
+            pcall(PanelTemplates_DeselectTab, tab)
+        end
     end
 end
 
@@ -1460,7 +1322,6 @@ end
 function ns.Refresh()
     local frame = ns.frame
     if not (frame and frame:IsShown() and ns.db) then return end
-    if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
     if ns.UpdateHiredWarn then ns.UpdateHiredWarn() end
     local page = ns.db.page or "crates"
     if page ~= "plan" and not PAGES[page] then page = "crates" end
@@ -1710,17 +1571,15 @@ function ns.BuildWindow()
     frame:SetClampedToScreen(true)
     frame:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
     -- Room below the frame so the lower tabs stay on screen.
-    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - (MAIN_TAB_OVERLAP - MAIN_TAB_DROP)))
+    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - MAIN_TAB_TUCK))
     tinsert(UISpecialFrames, "CrateClerkFrame")
     if frame.TitleText then
         frame.TitleText:SetText("CrateClerk")
     else
-        local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOP", 0, -5)
         title:SetText("CrateClerk")
-        ns.UseQuestFont(title, 16)
     end
-    if frame.TitleText then ns.UseQuestFont(frame.TitleText, 16) end
     ns.PaintBorder(frame)
 
     -- Trade-post intro quests warning: content band above the table, right side (not the close button).
@@ -1993,8 +1852,17 @@ function ns.BuildWindow()
     ns.UseQuestFont(frame.ready, 12)
     frame.ready:Hide()
     frame.status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    frame.status:SetPoint("BOTTOMLEFT", 16, 16)
     ns.UseQuestFont(frame.status, 11)
+    -- Version sits on the status line, left of the price text, clear of the footer buttons.
+    do
+        local text = "v" .. (ns.AddonVersion and ns.AddonVersion() or ns.ADDON_VERSION or "?")
+        frame.version = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        frame.version:SetPoint("BOTTOMLEFT", 16, 16)
+        frame.version:SetJustifyH("LEFT")
+        frame.version:SetText(text)
+        frame.version:SetTextColor(0.55, 0.55, 0.60)
+    end
+    frame.status:SetPoint("BOTTOMLEFT", frame.version, "BOTTOMRIGHT", 8, 0)
     frame.bankNote = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.bankNote:SetPoint("BOTTOM", frame, "BOTTOM", 0, 16)
     frame.bankNote:SetText("* - have in bank")
@@ -2004,7 +1872,7 @@ function ns.BuildWindow()
     frame.bankNote:Hide()
 
     local update = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    update:SetSize(70, 20)
+    update:SetSize(70, 22)
     update:SetPoint("BOTTOMRIGHT", -14, 26)
     update:SetText("Update")
     update:SetScript("OnClick", function()
@@ -2017,7 +1885,7 @@ function ns.BuildWindow()
     frame.updateBtn = update
 
     local options = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    options:SetSize(70, 20)
+    options:SetSize(70, 22)
     options:SetPoint("RIGHT", update, "LEFT", -6, 0)
     options:SetText("Options")
     frame.options = CreateOptions()
@@ -2027,7 +1895,7 @@ function ns.BuildWindow()
     frame.optionsBtn = options
 
     local clear = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    clear:SetSize(90, 20)
+    clear:SetSize(90, 22)
     clear:SetPoint("RIGHT", options, "LEFT", -6, 0)
     clear:SetText("Clear skips")
     clear:SetScript("OnClick", function()
@@ -2037,7 +1905,7 @@ function ns.BuildWindow()
     frame.clearBtn = clear
 
     local scanBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    scanBtn:SetSize(70, 20)
+    scanBtn:SetSize(70, 22)
     scanBtn:SetPoint("RIGHT", clear, "LEFT", -6, 0)
     scanBtn:SetText("AH scan")
     scanBtn:Hide()
@@ -2053,33 +1921,6 @@ function ns.BuildWindow()
     ns.UseQuestFont(frame.recommend, 10)
     frame.recommend:Hide()
 
-    -- Footer addon version (muted, bottom-right). Keep clear of footer buttons and the
-    -- native recommendation text (also bottom-right). Forever: prefer C_AddOns metadata,
-    -- fall back to ns.ADDON_VERSION (verified against TOC).
-    do
-        local text = "v" .. (ns.AddonVersion and ns.AddonVersion() or ns.ADDON_VERSION or "?")
-        frame.version = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        frame.version:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 18)
-        frame.version:SetJustifyH("RIGHT")
-        frame.version:SetText(text)
-        frame.version:SetTextColor(0.55, 0.55, 0.60)
-        -- Reduce height so it fits the gap above the footer buttons.
-        frame.version:SetScale(0.75)
-    end
-
-    local function StyleButton(button)
-        local fs = button.GetFontString and button:GetFontString()
-        if not fs and button.GetName and button:GetName() then
-            fs = _G[button:GetName() .. "Text"]
-        end
-        ns.UseButtonFont(fs, 11)
-    end
-    StyleButton(update)
-    StyleButton(options)
-    StyleButton(clear)
-    StyleButton(scanBtn)
-    StyleButton(centerScan)
-
     frame.tabs = {}
     frame.numTabs = 4
     local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
@@ -2090,15 +1931,13 @@ function ns.BuildWindow()
     local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
     local keys = { "crates", "writs", "receipts", "plan" }
     for i = 1, 4 do
-        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
+        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkFrameTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
-            tab = CreateFrame("Button", "CrateClerkTab" .. i, tabHost, "PanelTabButtonTemplate")
+            tab = CreateFrame("Button", "CrateClerkFrameTab" .. i, tabHost, "PanelTabButtonTemplate")
         end
         tab:SetID(i)
         tab.page = keys[i]
         tab:SetText(names[i])
-        local tabText = tab.GetFontString and tab:GetFontString()
-        ns.UseQuestFont(tabText, 12)
         local index = i
         tab:SetScript("OnClick", function(self)
             ns.db.page = self.page
@@ -2107,7 +1946,7 @@ function ns.BuildWindow()
         end)
         if i == 1 then
             frame.mainTabWidth = MainTabWidth()
-            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP - MAIN_TAB_DROP)
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_TUCK)
         else
             tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", MAIN_TAB_GAP, 0)
         end

@@ -15,7 +15,7 @@ local function Fresh()
         tipAnyIncompleteWrit = false,
         tintBagBank = true,
         highlightCompletedWrits = false,
-        -- High value writs sparkle (Tips.lua ns.IsHighValueWrit reads these).
+        -- High value writs sparkle (Tips.lua bag sparkle reads these).
         sparkleEnabled = false,
         sparkleMode = "top", -- "top" | "net"
         sparkleTopPct = 25,
@@ -39,7 +39,6 @@ local function Fresh()
         planWritDupes = false,
         planRestock = false,
         nativePrices = {},
-        nativeScanDone = false,
         nativeScanAt = 0,
         nativeReplicateAt = 0,
         autoHandIn = true,

@@ -52,7 +52,6 @@ local function InLog(questID)
     local index = LogIndex(questID)
     return index and index > 0
 end
-ns.WritQuestInLog = InLog
 
 local function QuestFlagged(questID)
     if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
@@ -370,15 +369,6 @@ end
 local function PlayerFaction()
     local faction = UnitFactionGroup and UnitFactionGroup("player")
     if faction == "Alliance" or faction == "Horde" then return faction end
-end
-
--- Faction-specific one-time trade-post quests (not writ catalog rows).
-function ns.TradeQuestID(spec)
-    if type(spec) ~= "table" then return nil end
-    local faction = PlayerFaction()
-    if faction and spec[faction] then return spec[faction] end
-    -- Fallback: either ID completed counts if faction APIs are unavailable.
-    return spec.Alliance or spec.Horde
 end
 
 function ns.TradeQuestDone(spec)

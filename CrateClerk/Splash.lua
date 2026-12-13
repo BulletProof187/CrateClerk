@@ -6,6 +6,13 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.1.0"] = {
+        "More pleasant visuals in style of classic UI.",
+        "Turned the \"Buy items for owned writs\" button into the 4th mode in the Plan and Buy tab.",
+        "Plan and Buy adds the missing paper or materials for writs you already own part of.",
+        "Plan and Buy shows an estimated net profit when the auction house is closed.",
+        "Various bug fixes.",
+    },
     ["2.0.3"] = {
         "Corrected the writ rewards.",
         "Sealed writs show an expected value based on the average net reward of writs it produces.",
@@ -45,7 +52,9 @@ ns.SPLASH_NOTES = {
 
 -- Base size (20% larger than the original 420×340).
 local SPLASH_W, SPLASH_H = 504, 408
-local FOOTER_H = 44
+local FOOTER_ROW_BOTTOM = 16
+local FOOTER_H_ONE = 46
+local FOOTER_H_TWO = 72
 local SCROLL_W = 18
 
 local function VersionTuple(version)
@@ -147,138 +156,86 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs. Corners and edges are the news window's 14px
--- Border.tga slices. Every tab is behind that window; the inner edge still
--- overlaps its border. The active tab is a bit brighter, with a gold label.
-local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local EDGE = 14
-local TAB_W = 112
-local TAB_OVERLAP = 12
-local TAB_TOP = 38
-local TAB_BOTTOM_MARGIN = 20
-local TAB_FONT = 18
-local TAB_TINT = {
-    active = { 1.4, 1.4, 1.4 },
-    hover = { 1.06, 1.06, 1.06 },
-    idle = { 1, 1, 1 },
-}
-local TAB_TEXT = {
-    active = { 1, 0.82, 0 },
-    hover = { 1, 0.98, 0.91 },
-    idle = { 1, 0.965, 0.878 },
-}
+-- Dismiss visible: Don't show on the bottom row with Close; Show minor patches one row above.
+-- Dismiss hidden (/clerk news after dismiss): Show minor patches on the bottom row.
+local function LayoutSplashFooter(panel)
+    if not (panel and panel.face and panel.patchBox and panel.hideBox) then return end
+    local face = panel.face
+    local patch, hide = panel.patchBox, panel.hideBox
+    local dismissVisible = hide:IsShown()
+        and panel.hideLabel and panel.hideLabel:IsShown()
+    local footerH = dismissVisible and FOOTER_H_TWO or FOOTER_H_ONE
 
-local function TabMetrics(count)
-    count = max(count, 1)
-    local avail = SPLASH_H - TAB_TOP - TAB_BOTTOM_MARGIN
-    local gap = 4
-    local height = 48
-    local function needed(h, spacing)
-        return count * h + (count - 1) * spacing
-    end
-    if needed(height, gap) > avail then
-        height = floor((avail - (count - 1) * gap) / count)
-    end
-    if height < 36 then
-        gap = 0
-        height = floor(avail / count)
-    end
-    if height < 28 then height = 28 end
-    if height > 48 then height = 48 end
-    if height % 2 == 1 then height = height - 1 end
-    return height, gap
-end
+    hide:ClearAllPoints()
+    hide:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, FOOTER_ROW_BOTTOM)
 
-local function BorderPiece(parent, coords, layer, sub)
-    local tex = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
-    tex:SetTexture(BORDER_TEX)
-    if tex.SetHorizTile then tex:SetHorizTile(false) end
-    if tex.SetVertTile then tex:SetVertTile(false) end
-    tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-    tex:SetVertexColor(1, 1, 1)
-    return tex
-end
-
-local function TintParts(parts, tint)
-    if not parts or not tint then return end
-    for i = 1, #parts do
-        parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
-    end
-end
-
-local function ApplyTabFace(btn, mode)
-    local tint = TAB_TINT[mode] or TAB_TINT.idle
-    local text = TAB_TEXT[mode] or TAB_TEXT.idle
-    TintParts(btn.parts, tint)
-    TintParts(btn.lipParts, tint)
-    if btn.label then
-        btn.label:SetTextColor(text[1], text[2], text[3], 1)
-    end
-end
-
-local function BuildTabFace(btn, height, withLabel)
-    local parts = {}
-    local function piece(coords, layer, sub)
-        local tex = BorderPiece(btn, coords, layer, sub)
-        parts[#parts + 1] = tex
-        return tex
-    end
-    -- Same 9-slice corners as the news window (14px Border.tga tiles).
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local tl = piece({ u0, u1, u0, u1 }, "BACKGROUND", 1)
-    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
-    tl:SetSize(EDGE, EDGE)
-    local bl = piece({ u0, u1, u2, u3 }, "BACKGROUND", 1)
-    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(EDGE, EDGE)
-    local left = piece({ u0, u1, u1, u2 }, "BACKGROUND", 0)
-    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local top = piece({ u1, u2, u0, u1 }, "BACKGROUND", 1)
-    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
-    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -EDGE)
-    local bottom = piece({ u1, u2, u2, u3 }, "BACKGROUND", 1)
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 }, "BACKGROUND", 0)
-    center:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
-    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE)
-    btn.parts = parts
-    if withLabel == false then return end
-
-    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    label:SetJustifyH("CENTER")
-    label:SetJustifyV("MIDDLE")
-    label:SetWordWrap(false)
-    local textLeft = EDGE + 4
-    local textRight = (TAB_W - TAB_OVERLAP) - 6
-    label:SetWidth(max(textRight - textLeft, 24))
-    label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
-    if ns.UseQuestFont then
-        ns.UseQuestFont(label, TAB_FONT)
+    patch:ClearAllPoints()
+    if dismissVisible then
+        patch:SetPoint("BOTTOMLEFT", hide, "TOPLEFT", 0, 8)
     else
-        label:SetFont("Fonts\\FRIZQT__.TTF", TAB_FONT, "")
+        patch:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, FOOTER_ROW_BOTTOM)
     end
-    btn.label = label
+
+    if panel.scrollHold then
+        panel.scrollHold:ClearAllPoints()
+        panel.scrollHold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
+        panel.scrollHold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -56)
+        panel.scrollHold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, footerH)
+        panel.scrollHold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, footerH)
+    end
+
+    if panel.fitPatchHit then panel.fitPatchHit() end
+    LayoutBody(panel)
 end
 
--- Every tab, including the active one, stays behind the news window. The overlap
--- still tucks under the border so there is no gap.
-local function StackSplashLayers(panel)
-    local win = panel.face
-    if not win then return end
-    local base = (panel:GetFrameLevel() or 0) + 20
-    win:SetFrameLevel(base)
+-- Bottom tabs, same anchors as the main window (Window.lua MAIN_TAB_*).
+-- These are bottom tabs: the open top tucks under the frame. The host sits
+-- below the window so that tuck is covered. Four version tabs at this width
+-- end at 4*84 - 32 = 304, inside the 504-wide window.
+local NEWS_TAB_H = 32
+local NEWS_TAB_TUCK = 2
+local NEWS_TAB_GAP = -16
+local NEWS_TAB_W = 84
+
+local function StackSplashTabs(panel)
+    local host = panel and panel.tabHost
+    if not host then return end
+    local level = panel:GetFrameLevel() or 1
+    host:SetFrameStrata(panel:GetFrameStrata() or "DIALOG")
+    host:SetFrameLevel(max(level - 8, 0))
+    host:SetScale(panel:GetScale() or 1)
+end
+
+local function HoldNewsTabSize(tab)
+    if tab._clerkHold then return end
+    tab._clerkHold = true
+    tab:HookScript("OnSizeChanged", function(self)
+        if self._clerkSizing then return end
+        local w, h = self:GetWidth(), self:GetHeight()
+        if abs((w or 0) - NEWS_TAB_W) < 0.5 and abs((h or 0) - NEWS_TAB_H) < 0.5 then
+            return
+        end
+        self._clerkSizing = true
+        self:SetSize(NEWS_TAB_W, NEWS_TAB_H)
+        self._clerkSizing = false
+    end)
+end
+
+local function PaintVersionTabs(panel)
     local tabs = panel.versionTabs
     if not tabs then return end
+    StackSplashTabs(panel)
+    local hostLevel = panel.tabHost and panel.tabHost:GetFrameLevel() or 1
     for i = 1, #tabs do
         local btn = tabs[i]
-        local level = max(base - 8 - i, 1)
-        btn:SetFrameLevel(level)
-        if btn.lip then
-            btn.lip:Hide()
-            btn.lip:SetFrameLevel(level)
-            if btn.lipMirror then btn.lipMirror:SetFrameLevel(level) end
+        if btn:IsShown() then
+            btn:SetFrameLevel(hostLevel + i)
+            btn:SetSize(NEWS_TAB_W, NEWS_TAB_H)
+            if btn.version == panel.activeVersion then
+                if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, btn) end
+            elseif PanelTemplates_DeselectTab then
+                pcall(PanelTemplates_DeselectTab, btn)
+            end
         end
     end
 end
@@ -298,20 +255,7 @@ local function ShowVersion(panel, key)
     if panel.body then
         panel.body:SetText(table.concat(lines, "\n\n"))
     end
-    local tabs = panel.versionTabs
-    if tabs then
-        for i = 1, #tabs do
-            local btn = tabs[i]
-            local mode = "idle"
-            if btn.version == key then
-                mode = "active"
-            elseif btn.IsMouseOver and btn:IsMouseOver() then
-                mode = "hover"
-            end
-            ApplyTabFace(btn, mode)
-        end
-    end
-    StackSplashLayers(panel)
+    PaintVersionTabs(panel)
     if panel.scroll then
         panel.scroll:SetVerticalScroll(0)
         if panel.scrollBar then panel.scrollBar:SetValue(0) end
@@ -322,35 +266,19 @@ local function ShowVersion(panel, key)
     end)
 end
 
-local function CreateVersionTab(panel)
-    local btn = CreateFrame("Button", nil, panel)
-    btn:SetSize(TAB_W, 48)
+local function CreateVersionTab(panel, index)
+    local host = panel.tabHost
+    local name = "CrateClerkSplashTab" .. index
+    local ok, btn = pcall(CreateFrame, "Button", name, host, "CharacterFrameTabButtonTemplate")
+    if not ok or not btn then
+        btn = CreateFrame("Button", name, host, "PanelTabButtonTemplate")
+    end
+    btn:SetID(index)
+    btn:SetSize(NEWS_TAB_W, NEWS_TAB_H)
     btn:RegisterForClicks("LeftButtonUp")
-    BuildTabFace(btn, 48, true)
-    local lip = CreateFrame("Frame", nil, panel)
-    lip:SetSize(TAB_OVERLAP + 2, 48)
-    lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
-    lip:EnableMouse(false)
-    if lip.SetClipsChildren then lip:SetClipsChildren(true) end
-    local mirror = CreateFrame("Frame", nil, lip)
-    mirror:SetSize(TAB_W, 48)
-    mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
-    mirror:EnableMouse(false)
-    BuildTabFace(mirror, 48, false)
-    btn.lip = lip
-    btn.lipMirror = mirror
-    btn.lipParts = mirror.parts
-    ApplyTabFace(btn, "idle")
+    HoldNewsTabSize(btn)
     btn:SetScript("OnClick", function(self)
         ShowVersion(panel, self.version)
-    end)
-    btn:SetScript("OnEnter", function(self)
-        if panel.activeVersion ~= self.version then
-            ApplyTabFace(self, "hover")
-        end
-    end)
-    btn:SetScript("OnLeave", function(self)
-        ApplyTabFace(self, panel.activeVersion == self.version and "active" or "idle")
     end)
     return btn
 end
@@ -358,35 +286,34 @@ end
 -- Show or hide z-patch tabs to match "Show minor patches", then restack.
 local function LayoutVersionTabs(panel)
     local versions = SplashVersionList()
-    local height, gap = TabMetrics(#versions)
     local buttons = panel.versionTabs or {}
+    local face = panel.face or panel
+    local prev
     for i = 1, #versions do
         local btn = buttons[i]
         if not btn then
-            btn = CreateVersionTab(panel)
+            btn = CreateVersionTab(panel, i)
             buttons[i] = btn
         end
         local key = versions[i]
         btn.version = key
-        btn:SetSize(TAB_W, height)
+        btn:SetText(key)
         btn:ClearAllPoints()
-        local y = -TAB_TOP - (i - 1) * (height + gap)
-        btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
-        btn.label:SetText(key)
-        btn.lip:SetSize(TAB_OVERLAP + 2, height)
-        btn.lipMirror:SetSize(TAB_W, height)
+        if not prev then
+            btn:SetPoint("TOPLEFT", face, "BOTTOMLEFT", 16, NEWS_TAB_TUCK)
+        else
+            btn:SetPoint("TOPLEFT", prev, "TOPRIGHT", NEWS_TAB_GAP, 0)
+        end
+        btn:SetSize(NEWS_TAB_W, NEWS_TAB_H)
         btn:Show()
-        btn.lip:Show()
+        prev = btn
     end
     for i = #versions + 1, #buttons do
         buttons[i]:Hide()
-        if buttons[i].lip then buttons[i].lip:Hide() end
     end
     panel.versionTabs = buttons
-    if panel.SetClampRectInsets then
-        panel:SetClampRectInsets(-(TAB_W - TAB_OVERLAP), 0, 0, 0)
-    end
-    StackSplashLayers(panel)
+    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, panel, #versions) end
+    PaintVersionTabs(panel)
 end
 
 local function ShowVisibleVersion(panel, preferKey)
@@ -404,7 +331,17 @@ local function ShowVisibleVersion(panel, preferKey)
     if key then ShowVersion(panel, key) end
 end
 
+local SPLASH_FRAME_REV = 1
+
+local function SplashFrameComplete(panel)
+    return panel and panel.face and panel.patchBox and panel.hideBox
+        and panel.hideLabel and panel.scrollHold and panel.body
+end
+
 local function EnsureSplash()
+    if frame and (frame._splashRev ~= SPLASH_FRAME_REV or not SplashFrameComplete(frame)) then
+        frame = nil
+    end
     if frame then return frame end
     -- Holder stays empty so the window face can paint above the tabs.
     frame = CreateFrame("Frame", "CrateClerkSplash", UIParent)
@@ -415,21 +352,29 @@ local function EnsureSplash()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:SetClampedToScreen(true)
+    -- Room below the frame so the bottom tabs stay on screen.
+    frame:SetClampRectInsets(0, 0, 0, -(NEWS_TAB_H - NEWS_TAB_TUCK))
+    if frame.SetClipsChildren then frame:SetClipsChildren(false) end
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
 
     local face = CreateFrame("Frame", "CrateClerkSplashWindow", frame, "BasicFrameTemplateWithInset")
     face:SetAllPoints(frame)
-    face:SetFrameLevel(frame:GetFrameLevel() + 40)
+    face:SetFrameLevel(frame:GetFrameLevel() + 20)
+    if face.SetClipsChildren then face:SetClipsChildren(false) end
     face:SetMovable(false)
     face:EnableMouse(true)
     face:RegisterForDrag("LeftButton")
     face:SetScript("OnDragStart", function() frame:StartMoving() end)
     face:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
     frame.face = face
+    local tabHost = CreateFrame("Frame", "CrateClerkSplashTabHost", UIParent)
+    tabHost:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+    tabHost:SetFrameLevel(max((frame:GetFrameLevel() or 1) - 8, 0))
+    tabHost:Hide()
+    frame.tabHost = tabHost
     if face.TitleText then
         face.TitleText:SetText("CrateClerk")
-        if ns.UseQuestFont then ns.UseQuestFont(face.TitleText, 16) end
     end
     if ns.PaintBorder then ns.PaintBorder(face) end
     local xclose = face.CloseButton
@@ -440,24 +385,51 @@ local function EnsureSplash()
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
 
-    -- Header row: right of the centered title, left of the close button.
-    local patchLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    patchLabel:SetJustifyH("RIGHT")
-    patchLabel:SetJustifyV("MIDDLE")
-    patchLabel:SetWordWrap(false)
-    patchLabel:SetText("Show minor patches")
-    if ns.UseQuestFont then ns.UseQuestFont(patchLabel, 11) end
-    local rightInset = 46
-    if xclose and xclose.GetWidth then
-        local closeW = xclose:GetWidth() or 32
-        if closeW < 16 then closeW = 32 end
-        rightInset = closeW + 14
+    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
+    frame.heading:SetPoint("TOPRIGHT", face, "TOPRIGHT", -18, -36)
+    frame.heading:SetJustifyH("LEFT")
+    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
+
+    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
+    close:SetSize(80, 22)
+    close:SetPoint("BOTTOMRIGHT", -16, 14)
+    close:SetText("Close")
+    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
+    close:SetScript("OnClick", function()
+        if frame.hideBox:GetChecked() and ns.db then
+            ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)
+        end
+        frame:Hide()
+    end)
+    frame.closeBtn = close
+
+    -- Footer row with Close (same place Show minor patches used to sit).
+    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
+    hide:SetSize(18, 18)
+    hide:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, 16)
+    hide:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
+    local hideRegions = { hide:GetRegions() }
+    for i = 1, #hideRegions do
+        local region = hideRegions[i]
+        if region.GetObjectType and region:GetObjectType() == "FontString" then
+            region:Hide()
+        end
     end
-    patchLabel:SetPoint("RIGHT", face, "TOPRIGHT", -rightInset, -24)
+    local hideLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
+    hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    hideLabel:SetJustifyH("LEFT")
+    hideLabel:SetJustifyV("MIDDLE")
+    hideLabel:SetWordWrap(false)
+    hideLabel:SetText("Don't show until next significant update")
+    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
+    frame.hideBox = hide
+    frame.hideLabel = hideLabel
 
     local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     patch:SetSize(18, 18)
-    patch:SetPoint("RIGHT", patchLabel, "LEFT", -2, 0)
+    patch:SetPoint("BOTTOMLEFT", hide, "TOPLEFT", 0, 8)
     patch:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
     local patchRegions = { patch:GetRegions() }
     for i = 1, #patchRegions do
@@ -466,6 +438,13 @@ local function EnsureSplash()
             region:Hide()
         end
     end
+    local patchLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    patchLabel:SetJustifyH("LEFT")
+    patchLabel:SetJustifyV("MIDDLE")
+    patchLabel:SetWordWrap(false)
+    patchLabel:SetText("Show minor patches")
+    if ns.UseQuestFont then ns.UseQuestFont(patchLabel, 11) end
+    patchLabel:SetPoint("LEFT", patch, "RIGHT", 4, 0)
     patch:SetChecked(ns.db and ns.db.showMinorPatches and true or false)
     local function FitPatchHit()
         local textW = patchLabel:GetStringWidth() or 0
@@ -483,43 +462,11 @@ local function EnsureSplash()
     frame.patchLabel = patchLabel
     frame.fitPatchHit = FitPatchHit
 
-    frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.heading:SetPoint("TOPLEFT", 18, -36)
-    frame.heading:SetPoint("TOPRIGHT", -18, -36)
-    frame.heading:SetJustifyH("LEFT")
-    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
-
-    -- Footer row (checkbox + Close) stays fixed; notes scroll above it.
-    local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
-    hide:SetSize(22, 22)
-    hide:SetPoint("BOTTOMLEFT", 14, 14)
-    local hideLabel = hide:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
-    hideLabel:SetJustifyH("LEFT")
-    hideLabel:SetText("Don't show until next significant update")
-    if ns.UseQuestFont then ns.UseQuestFont(hideLabel, 11) end
-    frame.hideBox = hide
-    frame.hideLabel = hideLabel
-
-    local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
-    close:SetSize(80, 22)
-    close:SetPoint("BOTTOMRIGHT", -16, 14)
-    close:SetText("Close")
-    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
-    close:SetScript("OnClick", function()
-        if frame.hideBox:GetChecked() and ns.db then
-            ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)
-        end
-        frame:Hide()
-    end)
-    frame.closeBtn = close
-    hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
-
     local hold = CreateFrame("Frame", nil, face)
-    hold:SetPoint("TOPLEFT", frame.heading, "BOTTOMLEFT", 0, -10)
-    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -46)
-    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H)
-    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H)
+    hold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -56)
+    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -56)
+    hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H_TWO)
+    hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H_TWO)
     frame.scrollHold = hold
 
     local scroll = CreateFrame("ScrollFrame", "CrateClerkSplashScroll", hold, "UIPanelScrollFrameTemplate")
@@ -574,6 +521,7 @@ local function EnsureSplash()
     frame.scrollBar = bar
     frame.scrollContent = content
     frame.body = body
+    frame._splashRev = SPLASH_FRAME_REV
     ns.splashFrame = frame
 
     frame:HookScript("OnSizeChanged", function()
@@ -581,15 +529,20 @@ local function EnsureSplash()
     end)
     frame:HookScript("OnShow", function()
         if ns.ApplyScale then ns.ApplyScale() end
-        if frame.fitPatchHit then frame.fitPatchHit() end
-        StackSplashLayers(frame)
+        if frame.tabHost then frame.tabHost:Show() end
+        LayoutSplashFooter(frame)
+        StackSplashTabs(frame)
+        PaintVersionTabs(frame)
         C_Timer.After(0, function()
             if frame and frame:IsShown() then
-                if frame.fitPatchHit then frame.fitPatchHit() end
-                StackSplashLayers(frame)
-                LayoutBody(frame)
+                LayoutSplashFooter(frame)
+                StackSplashTabs(frame)
+                PaintVersionTabs(frame)
             end
         end)
+    end)
+    frame:HookScript("OnHide", function()
+        if frame.tabHost then frame.tabHost:Hide() end
     end)
 
     LayoutVersionTabs(frame)
@@ -605,14 +558,20 @@ function ns.ShowSplash(force)
         return
     end
     local panel = EnsureSplash()
+    if not SplashFrameComplete(panel) then
+        ns.Say("Release notes window failed to load.")
+        return
+    end
     if ns.ApplyScale then ns.ApplyScale() end
     panel.hideBox:SetChecked(false)
     -- Only offer dismiss when this is an automatic significant-update show.
-    panel.hideBox:SetShown(not force or ns.ShouldShowSplash())
-    panel.hideLabel:SetShown(panel.hideBox:IsShown())
+    local offerDismiss = not force or ns.ShouldShowSplash()
+    panel.hideBox:SetShown(offerDismiss)
+    panel.hideLabel:SetShown(offerDismiss)
     if panel.patchBox and ns.db then
         panel.patchBox:SetChecked(ns.db.showMinorPatches and true or false)
     end
+    LayoutSplashFooter(panel)
     panel:Show()
     panel:Raise()
     ShowVisibleVersion(panel, key)
@@ -620,4 +579,14 @@ end
 
 function ns.ShowNews()
     ns.ShowSplash(true)
+end
+
+do
+    local apply = ns.ApplyScale
+    function ns.ApplyScale(...)
+        if apply then apply(...) end
+        if ns.splashFrame and ns.splashFrame.tabHost then
+            StackSplashTabs(ns.splashFrame)
+        end
+    end
 end

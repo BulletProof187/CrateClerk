@@ -360,22 +360,6 @@ ApplyWritSparkle = function(button, itemID)
     end
 end
 
--- writ: order table or writ itemID. Uses the set rebuilt with tint cache.
-function ns.IsHighValueWrit(writ)
-    if not (ns.db and ns.db.sparkleEnabled) then return false end
-    local writID
-    if type(writ) == "number" then
-        writID = writ
-    elseif type(writ) == "table" then
-        writID = (ns.WritItemID and ns.WritItemID(writ)) or ns.WritKey(writ)
-    end
-    if not writID then return false end
-    if cacheStamp == 0 then
-        RebuildHighValueWrits(ns.QuestsForWrits and ns.QuestsForWrits() or nil)
-    end
-    return highValueWritIDs[writID] and true or false
-end
-
 function ns.TintItemButton(button)
     if not button then return end
     EnsureWritClickHook(button)

@@ -52,6 +52,34 @@ if ($toc -match '(?m)^## Version:\s*(\S+)\s*$') {
 }
 
 $luaFiles = Get-ChildItem $addon -Filter *.lua
+foreach ($lf in $luaFiles) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $parseOut = & npx --yes luaparse $lf.FullName 2>&1 | Out-String
+        $parseExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($parseExit -ne 0) {
+        Fail "Lua parse $($lf.Name): $parseOut"
+    } else {
+        Ok "Lua parse $($lf.Name)"
+    }
+}
+
+$splashPath = Join-Path $addon "Splash.lua"
+$splashRaw = Get-Content -Raw $splashPath
+if ($splashRaw -match '(?s)local function LayoutSplashFooter\(.*?\)\s*.*?LayoutBody\(panel\)') {
+    $layoutBodyIdx = $splashRaw.IndexOf('local function LayoutBody(')
+    $layoutFooterIdx = $splashRaw.IndexOf('local function LayoutSplashFooter(')
+    if ($layoutBodyIdx -lt 0 -or $layoutFooterIdx -lt 0 -or $layoutBodyIdx -gt $layoutFooterIdx) {
+        Fail "Splash.lua: LayoutBody must be declared before LayoutSplashFooter (Lua 5.1 local scope)"
+    } else {
+        Ok "Splash.lua LayoutBody before LayoutSplashFooter"
+    }
+}
+
 $lua = ($luaFiles | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
 if ($lua -match 'RubiCratesNS') { Fail "Lua must not read RubiCratesNS" } else { Ok "No RubiCratesNS" }
 if ($lua -match 'RubiCratesDB') { Fail "Lua must not write RubiCratesDB" } else { Ok "No RubiCratesDB" }

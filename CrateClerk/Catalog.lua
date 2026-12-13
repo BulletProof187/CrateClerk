@@ -40,7 +40,6 @@ ns.RECEIPT_REP = 50
 ns.RECEIPT_COIN = 100
 -- Stamp receipt (Forged Delivery Receipt) on an empty Waylaid Crate → this item; hand in via Crate Return.
 ns.NOTARIZED_ITEM = 262917
-ns.NOTARIZED_LABEL = "Notarized Shipping Container"
 ns.CRATE_RETURN_QUEST = 93862
 ns.WRIT_SCAN_MIN, ns.WRIT_SCAN_MAX = 264000, 264200
 -- Background writ questID learning range at login (not a user slash command).

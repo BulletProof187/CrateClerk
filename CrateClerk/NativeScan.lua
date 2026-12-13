@@ -10,6 +10,10 @@ local catalogSet, catalogList = {}, {}
 local foundMins, scanFound = {}, {}
 local currentID, scanIndex, waitingThrottle = nil, 0, false
 local RESULT_FALLBACK, STEP_GAP = 2.5, 0.05
+-- Saved native prices stay usable for one day, then NativePriceOf ignores them.
+-- Long enough to plan from a morning scan through the evening. Short enough that
+-- last week's cheap price cannot keep understating a cost.
+local NATIVE_PRICE_AGE = 24 * 60 * 60
 local BATCH = 250
 local AdvanceItemScan
 
@@ -41,19 +45,46 @@ function ns.PriceCatalog()
     return list
 end
 
+local function Now()
+    return time and time() or 0
+end
+
+-- copper, at, legacy. legacy means the saved value was a bare number and should
+-- be rewritten as { copper, at } by the caller. Expired or empty → nil.
+local function ReadNativePrice(entry, now)
+    local copper, at, legacy
+    if type(entry) == "table" then
+        copper, at = tonumber(entry.copper), tonumber(entry.at)
+    elseif type(entry) == "number" and entry > 0 then
+        copper, legacy = entry, true
+        at = ns.db and tonumber(ns.db.nativeScanAt) or 0
+        if not at or at <= 0 then at = Now() end
+    end
+    if not copper or copper <= 0 or not at or at <= 0 then return nil end
+    now = now or Now()
+    if now > 0 and now - at > NATIVE_PRICE_AGE then return nil end
+    return copper, at, legacy
+end
+
+local function RememberNativePrice(key, entry)
+    local copper, at, legacy = ReadNativePrice(entry)
+    if not copper or not legacy then return copper end
+    ns.db.nativePrices[key] = { copper = copper, at = at }
+    return copper
+end
+
 function ns.HasNativePrices()
     local bag = ns.db and ns.db.nativePrices
     if not bag then return false end
-    for _, value in pairs(bag) do
-        if type(value) == "number" and value > 0 then return true end
+    for key, value in pairs(bag) do
+        if RememberNativePrice(key, value) then return true end
     end
     return false
 end
 
 function ns.NativePriceOf(itemID)
-    if not itemID or not ns.db then return nil end
-    local value = ns.db.nativePrices and ns.db.nativePrices[tostring(itemID)]
-    if type(value) == "number" and value > 0 then return value end
+    if not itemID or not ns.db or not ns.db.nativePrices then return nil end
+    return RememberNativePrice(tostring(itemID), ns.db.nativePrices[tostring(itemID)])
 end
 
 function ns.IsNativeScanning()
@@ -76,8 +107,14 @@ local function StoreMin(itemID, unit)
     if not (ns.db and itemID and unit and unit > 0 and catalogSet[itemID]) then return end
     ns.db.nativePrices = ns.db.nativePrices or {}
     local key = tostring(itemID)
-    local old = ns.db.nativePrices[key]
-    if not old or unit < old then ns.db.nativePrices[key] = unit end
+    local now = Now()
+    -- Keep a still-fresh cheaper price. An expired record is ignored, so a
+    -- later scan can store today's price even when it is higher. An item this
+    -- scan did not see is left alone until its stamp is older than a day.
+    local old = RememberNativePrice(key, ns.db.nativePrices[key])
+    if not old or unit < old then
+        ns.db.nativePrices[key] = { copper = unit, at = now }
+    end
     scanFound[itemID] = true
 end
 
@@ -102,7 +139,6 @@ local function FinishScan()
     wipe(foundMins)
     if ns.db then
         ns.db.nativeScanAt = time and time() or 0
-        ns.db.nativeScanDone = true
     end
     if ns.UpdateNativeScanUI then ns.UpdateNativeScanUI() end
     if ns.Refresh then ns.Refresh() end
@@ -202,7 +238,8 @@ local function StartReplicate()
         return
     end
     scanMode = "replicate"
-    if ns.db then ns.db.nativeReplicateAt = now end
+    -- Cooldown starts when the dump arrives, not when this request is sent.
+    -- A timeout or a failed call must not lock replicate for 15 minutes.
     Status("Requesting full AH dump...")
     ns.Say("Scanning via AH replicate (same path as Auctionator full scan)...")
     C_AuctionHouse.ReplicateItems()
@@ -381,6 +418,7 @@ watch:SetScript("OnEvent", function(_, event, arg1)
     if not scanning then return end
 
     if event == "REPLICATE_ITEM_LIST_UPDATE" and scanMode == "replicate" then
+        if ns.db then ns.db.nativeReplicateAt = time and time() or 0 end
         local n = C_AuctionHouse.GetNumReplicateItems() or 0
         wipe(foundMins)
         wipe(scanFound)

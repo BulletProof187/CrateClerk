@@ -1,5 +1,33 @@
 ﻿# Changelog
 
+## 2.1.0
+
+### Features
+- Plan and Buy **Owned writs** is a fourth mode (`Planner.lua` radio, `CrateClerkDB.goalKind` = `"owned"`), not the old **Buy items for owned writs** button. It still builds materials for each unfinished owned writ once. The hover title matches. Readme uses the same name.
+- After a scan finishes, a list that already has a writ paper, its material, or an owned incomplete writ also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out.
+- With the auction house closed, Plan and Buy shows **Estimate net profit** / **Estimate net loss** from the Estimate column (`Planner.lua` `EstimateNet`, coin minus each part's `line.unit`). RoI uses that same cost. A live scan with the auction house open still shows **Real net**. Real net and Listed now are not filled from saved prices while the auction house is closed.
+
+### Changes
+- The main window is the stock inset frame (`Window.lua` `BasicFrameTemplateWithInset`). Bottom tabs are `CharacterFrameTabButtonTemplate` (else `PanelTabButtonTemplate`), 108×32, tucked 2px under the frame, overlapping by 16px.
+- Titles and column headers stay gold (`GameFontNormal` / `GameFontNormalSmall`). Footer buttons are 22px tall again.
+- The Skip column header is blank on Crates, Writs, and Receipts. The version label sits on the status line at the bottom left (`v` plus TOC version) instead of a scaled label at the bottom right.
+- Prices and counts use `NumberFontNormalRight` on the sheets and on Plan rows (`Window.lua`, `Planner.lua`).
+- Profit and loss coloring stays on the gold, silver, and copper digits. Each g/s/c letter keeps its coin color, then the profit color opens again so a `|r` does not drop the tint (`Core.lua` `ns.Coins`).
+- Plan modes (Favor, Reputation, Profit, Owned writs) sit on their own line. **Real net** is above **Estimate**. A buy price more than 25% above the row estimate prints `(above the estimate)` on its own line. Plan totals line up with the button row.
+- **Everything profitable** is labeled **Profit**.
+- The news window uses the same stock inset frame. Version tabs hang from the bottom (`Splash.lua`, 84×32, tuck 2px, overlap 16px). **Show minor patches** is in the footer, on the row with Close. **2.1.0** is the newest tab and, with **2.0.0**, stays visible without that checkbox. Older z tabs (2.0.3, 2.0.2, 2.0.1) still need it. Bullets match `docs/curseforge/CHANGELOG-2.1.0.txt` and do not repeat the version.
+
+### Bug fixes
+- `/clerk news` and the splash did nothing after footer relayout (`Splash.lua`): `LayoutSplashFooter` called `LayoutBody` before the local was declared (Lua 5.1 resolves that to a nil global). `LayoutBody` is defined above `LayoutSplashFooter`; `verify.ps1` guards declaration order.
+- Saved native auction prices expire after one day (`NativeScan.lua` `NATIVE_PRICE_AGE`). `CrateClerkDB.nativePrices` stores `{ copper, at }`. An old bare number is rewritten from `nativeScanAt`. Expired prices are ignored, so a later scan can store a higher price. An item this scan did not see is left until its stamp is older than a day.
+- The native full-scan cooldown starts when the replicate dump arrives (`REPLICATE_ITEM_LIST_UPDATE` sets `nativeReplicateAt`), not when the request is sent. A timeout or a failed call does not lock replicate for 15 minutes.
+
+### Internal / tooling
+- Removed unused `ns.NOTARIZED_LABEL`, `ns.DB`, `ns.WritQuestInLog`, `ns.TradeQuestID`, and `ns.IsHighValueWrit`. Bag sparkle still reads the saved sparkle settings. Dropped leftover Plan `steps` strings the 2.0.3 window already did not show. Dropped unused `nativeScanDone`.
+- Version `2.1.0` in TOC `## Version` and `ns.ADDON_VERSION`.
+- News window tab **2.1.0** (`Splash.lua`). This is an x.y release, so the splash shows again when `splashHideUntil` is still `2.0`.
+- Tag `v2.1.0`: GitHub Release uses this section; CurseForge `docs/curseforge/CHANGELOG-2.1.0.txt` (`releaseType` `release`).
+
 ## 2.0.3
 
 Released 2026-12-12.
