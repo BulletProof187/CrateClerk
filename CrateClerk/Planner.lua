@@ -2424,8 +2424,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -162)
-    -- Bottom sits just above Get from bank / Search all in TSM / Skip.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 40)
+    -- Bottom sits just above the totals band. The writ-by-writ steps list used to live in that gap.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2500,19 +2500,25 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    -- Estimate and the scan lines sit on the window footer, immediately left of Options.
-    local foot = CreateFrame("Frame", nil, parent)
-    foot:SetFrameStrata(parent:GetFrameStrata() or "HIGH")
-    foot:SetFrameLevel((parent:GetFrameLevel() or 1) + 40)
+    -- Totals sit in the open band under the list: left edge of the sheet, ending
+    -- just before Get from bank. The version and price-source line stay below this band.
+    local foot = CreateFrame("Frame", nil, panel)
+    foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 90)
+    foot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 16, 2)
+    if foot.SetClipsChildren then foot:SetClipsChildren(true) end
     foot:Hide()
     panel.footer = foot
     panel.total = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    panel.total:SetJustifyH("RIGHT")
+    panel.total:SetJustifyH("LEFT")
     panel.total:SetJustifyV("TOP")
+    panel.total:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
+    panel.total:SetPoint("TOPRIGHT", foot, "TOPRIGHT", 0, 0)
     ns.UseQuestFont(panel.total, 12)
     panel.status = foot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.status:SetJustifyH("RIGHT")
+    panel.status:SetJustifyH("LEFT")
     panel.status:SetJustifyV("TOP")
+    panel.status:SetPoint("TOPLEFT", panel.total, "BOTTOMLEFT", 0, -2)
+    panel.status:SetPoint("RIGHT", foot, "RIGHT", 0, 0)
     ns.UseQuestFont(panel.status, 11)
     if panel.status.SetWordWrap then panel.status:SetWordWrap(true) end
     if panel.status.SetNonSpaceWrap then panel.status:SetNonSpaceWrap(true) end
@@ -2559,88 +2565,37 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    -- Footer text is right-aligned against Options, and centered on that button row.
-    -- It stays under Get from bank / Search all in TSM / Skip. A tall block shifts down
-    -- rather than covering those buttons. Wording is unchanged; a long line wraps.
+    -- Width stops just left of Get from bank (or Stamp receipt, when that button
+    -- reaches further left). Lines stay left-aligned and wrap inside that width.
     function panel:LayoutStatus()
-        local frame = parent
-        local options = frame and frame.optionsBtn
         local block = self.footer
         local total, status = self.total, self.status
-        if not (options and block and total and status) then return end
-        local frameW = frame:GetWidth() or 0
-        local frameLeft = frame:GetLeft()
-        local optLeft = options:GetLeft()
-        local leftInset = 300
-        local gap = 10
+        local bank = self.bankButton
+        if not (block and total and status) then return end
         local width
-        if optLeft and frameLeft and optLeft > frameLeft + leftInset + gap + 80 then
-            width = optLeft - frameLeft - leftInset - gap
-        elseif frameW > leftInset + 220 then
-            -- Options sits left of Clear: 14px margin + 70 + 6 + 70.
-            width = frameW - (14 + 70 + 6 + 70) - gap - leftInset
-        else
-            width = 360
+        local panelLeft = self:GetLeft()
+        local limitLeft = bank and bank:GetLeft()
+        local use = ns.useButton
+        if use and use:IsShown() and use:GetLeft() then
+            local useLeft = use:GetLeft()
+            if useLeft and (not limitLeft or useLeft < limitLeft) then
+                limitLeft = useLeft
+            end
         end
-        if width < 180 then width = 180 end
-        if width > 520 then width = 520 end
+        if panelLeft and limitLeft and limitLeft > panelLeft + 40 then
+            width = limitLeft - panelLeft - 16 - 8
+        end
+        if not width or width < 80 then
+            local panelWidth = self:GetWidth()
+            if panelWidth and panelWidth > 400 then
+                -- 8px gap + bank 110 + 6 + buy 140 + 6 + skip 64 + 12 margin.
+                width = panelWidth - 16 - 346
+            end
+        end
+        if not width or width < 40 then width = 400 end
         block:SetWidth(width)
         total:SetWidth(width)
         status:SetWidth(width)
-        local function lineH(fs, fallback)
-            local text = fs:GetText()
-            if not text or text == "" then return 0 end
-            local measured = fs:GetStringHeight()
-            if measured and measured > 4 then return measured end
-            local lines = 1
-            for _ in tostring(text):gmatch("\n") do lines = lines + 1 end
-            return lines * fallback
-        end
-        local totalH = lineH(total, 14)
-        local statusH = lineH(status, 13)
-        local textGap = (totalH > 0 and statusH > 0) and 2 or 0
-        local h = totalH + textGap + statusH
-        if h < 1 then h = 1 end
-        block:SetHeight(h)
-        local shift = 0
-        local bank = self.bankButton
-        local optMidY
-        if options.GetCenter then
-            local _, mid = options:GetCenter()
-            optMidY = mid
-        end
-        local bankBottom = bank and bank.GetBottom and bank:GetBottom()
-        if optMidY and bankBottom then
-            local top = optMidY + h / 2
-            if top > bankBottom - 4 then
-                shift = (bankBottom - 4) - top
-            end
-        elseif h > 40 then
-            shift = 20 - h / 2
-        end
-        block:ClearAllPoints()
-        block:SetPoint("RIGHT", options, "LEFT", -gap, shift)
-        total:ClearAllPoints()
-        status:ClearAllPoints()
-        if totalH > 0 then
-            total:SetPoint("TOPLEFT", block, "TOPLEFT", 0, 0)
-            total:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, 0)
-            total:Show()
-        else
-            total:Hide()
-        end
-        if statusH > 0 then
-            if totalH > 0 then
-                status:SetPoint("TOPLEFT", total, "BOTTOMLEFT", 0, -textGap)
-                status:SetPoint("TOPRIGHT", total, "BOTTOMRIGHT", 0, -textGap)
-            else
-                status:SetPoint("TOPLEFT", block, "TOPLEFT", 0, 0)
-                status:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, 0)
-            end
-            status:Show()
-        else
-            status:Hide()
-        end
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
