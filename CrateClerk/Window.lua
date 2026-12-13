@@ -1237,96 +1237,22 @@ end
 
 local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
 
--- Bottom tabs use the news-window border slices. Shorter than the old character
--- tabs, one shared width wide enough for the longest label. They sit a little
--- below the frame and draw behind it, the same way news tabs sit behind the
--- splash. The top still tucks under the window border. Active face is a bit
--- brighter with a gold label.
-local MAIN_TAB_H = 36
-local MAIN_TAB_OVERLAP = 12
-local MAIN_TAB_DROP = 8
-local MAIN_TAB_GAP = -10
-local MAIN_TAB_EDGE = 14
-local MAIN_TAB_BORDER = "Interface\\AddOns\\CrateClerk\\media\\Border"
-
-local function BuildMainTabFace(tab)
-    if tab.clerkFace then return end
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local parts = {}
-    local function piece(coords)
-        local tex = tab:CreateTexture(nil, "BACKGROUND")
-        tex:SetTexture(MAIN_TAB_BORDER)
-        if tex.SetHorizTile then tex:SetHorizTile(false) end
-        if tex.SetVertTile then tex:SetVertTile(false) end
-        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-        tex:SetVertexColor(1, 1, 1)
-        tex.clerkTab = true
-        parts[#parts + 1] = tex
-        return tex
-    end
-    local bl = piece({ u0, u1, u2, u3 })
-    bl:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
-    local br = piece({ u2, u3, u2, u3 })
-    br:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
-    br:SetSize(MAIN_TAB_EDGE, MAIN_TAB_EDGE)
-    local bottom = piece({ u1, u2, u2, u3 })
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
-    local left = piece({ u0, u1, u1, u2 })
-    left:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local right = piece({ u2, u3, u1, u2 })
-    right:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMLEFT", br, "TOPLEFT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 })
-    center:SetPoint("TOPLEFT", tab, "TOPLEFT", MAIN_TAB_EDGE, 0)
-    center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT", 0, 0)
-    tab.clerkParts = parts
-    tab.clerkFace = true
-end
-
--- Launch width of every bottom tab. First paint uses the 108px text floor
--- ("Plan and buy" before the font has been drawn). 152 added the two 14px
--- corners and 16px of side padding on top of that, and PanelTemplates_TabResize
--- adds another 20 once the font is on screen. Neither belongs in the tab.
--- 4px of side inset keeps the label off the edges; the corners stay 14px art.
+-- Bottom tabs keep CharacterFrameTabButtonTemplate (else PanelTabButtonTemplate).
+-- One shared width. The template font fits "Plan and buy" at 108px; do not let
+-- PanelTemplates_TabResize grow a single tab. Selected gold comes from PanelTemplates_SetTab.
+local MAIN_TAB_H = 32
+local MAIN_TAB_TUCK = 2
+local MAIN_TAB_GAP = -16
 local MAIN_TAB_W = 108
 
 local function MainTabWidth()
     return MAIN_TAB_W
 end
 
-local function MainTabLabelBox(width)
-    return math.max(width - 8, 24)
-end
-
-local function FitMainTabLabel(tab, width)
-    local text = tab.GetFontString and tab:GetFontString()
-    if not text then return end
-    text:ClearAllPoints()
-    text:SetPoint("CENTER", tab, "CENTER", 0, 1)
-    text:SetWordWrap(false)
-    text:SetJustifyH("CENTER")
-    -- Font first, then the box. SetFont after SetWidth drops the constraint,
-    -- and the button then grows to the laid-out string.
-    ns.UseQuestFont(text, 12)
-    text:SetWidth(MainTabLabelBox(width))
-    local selected = PAGE_INDEX[ns.db and ns.db.page or "crates"] or 1
-    if tab:GetID() == selected then
-        text:SetTextColor(1, 0.82, 0)
-    else
-        text:SetTextColor(1, 0.965, 0.878)
-    end
-end
-
 -- PanelTemplates_TabResize (and any later SetWidth) must not stick.
 local function HoldMainTabWidth(frame, tab)
     if tab._clerkHold then return end
     tab._clerkHold = true
-    tab:UnregisterAllEvents()
-    tab:SetScript("OnEvent", nil)
-    tab:SetScript("OnShow", nil)
     tab:HookScript("OnSizeChanged", function(self)
         local width = frame.mainTabWidth
         if not width or self._clerkSizing then return end
@@ -1335,7 +1261,6 @@ local function HoldMainTabWidth(frame, tab)
             return
         end
         self._clerkSizing = true
-        FitMainTabLabel(self, width)
         self:SetSize(width, MAIN_TAB_H)
         self._clerkSizing = false
     end)
@@ -1357,29 +1282,15 @@ local function PaintTabs(frame)
     frame.mainTabWidth = width
     StackMainTabs(frame)
     for i, tab in ipairs(frame.tabs) do
-        BuildMainTabFace(tab)
         if frame.tabHost then
             tab:SetFrameLevel((frame.tabHost:GetFrameLevel() or 1) + i)
         end
-        local regions = { tab:GetRegions() }
-        for n = 1, #regions do
-            local region = regions[n]
-            if region.GetObjectType and region:GetObjectType() == "Texture" and not region.clerkTab then
-                region:Hide()
-            end
-        end
-        local active = i == selected
-        local tint = active and 1.4 or 1
-        local parts = tab.clerkParts
-        if parts then
-            for n = 1, #parts do
-                parts[n]:SetVertexColor(tint, tint, tint, 1)
-                parts[n]:Show()
-            end
-        end
-        FitMainTabLabel(tab, width)
-        -- After the label. A font change above can resize the button.
         tab:SetSize(width, MAIN_TAB_H)
+        if i == selected then
+            if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, tab) end
+        elseif PanelTemplates_DeselectTab then
+            pcall(PanelTemplates_DeselectTab, tab)
+        end
     end
 end
 
@@ -1650,7 +1561,7 @@ function ns.BuildWindow()
     frame:SetClampedToScreen(true)
     frame:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
     -- Room below the frame so the lower tabs stay on screen.
-    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - (MAIN_TAB_OVERLAP - MAIN_TAB_DROP)))
+    frame:SetClampRectInsets(0, 0, 0, -(MAIN_TAB_H - MAIN_TAB_TUCK))
     tinsert(UISpecialFrames, "CrateClerkFrame")
     if frame.TitleText then
         frame.TitleText:SetText("CrateClerk")
@@ -2030,15 +1941,13 @@ function ns.BuildWindow()
     local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
     local keys = { "crates", "writs", "receipts", "plan" }
     for i = 1, 4 do
-        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
+        local ok, tab = pcall(CreateFrame, "Button", "CrateClerkFrameTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
-            tab = CreateFrame("Button", "CrateClerkTab" .. i, tabHost, "PanelTabButtonTemplate")
+            tab = CreateFrame("Button", "CrateClerkFrameTab" .. i, tabHost, "PanelTabButtonTemplate")
         end
         tab:SetID(i)
         tab.page = keys[i]
         tab:SetText(names[i])
-        local tabText = tab.GetFontString and tab:GetFontString()
-        ns.UseQuestFont(tabText, 12)
         local index = i
         tab:SetScript("OnClick", function(self)
             ns.db.page = self.page
@@ -2047,7 +1956,7 @@ function ns.BuildWindow()
         end)
         if i == 1 then
             frame.mainTabWidth = MainTabWidth()
-            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_OVERLAP - MAIN_TAB_DROP)
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 16, MAIN_TAB_TUCK)
         else
             tab:SetPoint("TOPLEFT", frame.tabs[i - 1], "TOPRIGHT", MAIN_TAB_GAP, 0)
         end

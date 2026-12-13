@@ -147,119 +147,36 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs. Corners and edges are the news window's 14px
--- Border.tga slices. Every tab is behind that window; the inner edge still
--- overlaps its border. The active tab is a bit brighter, with a gold label.
-local BORDER_TEX = "Interface\\AddOns\\CrateClerk\\media\\Border"
-local EDGE = 14
-local TAB_W = 112
-local TAB_OVERLAP = 12
+-- Left-edge version tabs use the same panel-tab template as the main window.
+-- They stay behind the news window; the inner edge still overlaps its border.
+local TAB_W = 80
+local TAB_OVERLAP = 8
 local TAB_TOP = 38
-local TAB_BOTTOM_MARGIN = 20
-local TAB_FONT = 18
-local TAB_TINT = {
-    active = { 1.4, 1.4, 1.4 },
-    hover = { 1.06, 1.06, 1.06 },
-    idle = { 1, 1, 1 },
-}
-local TAB_TEXT = {
-    active = { 1, 0.82, 0 },
-    hover = { 1, 0.98, 0.91 },
-    idle = { 1, 0.965, 0.878 },
-}
-
-local function TabMetrics(count)
-    count = max(count, 1)
-    local avail = SPLASH_H - TAB_TOP - TAB_BOTTOM_MARGIN
-    local gap = 4
-    local height = 48
-    local function needed(h, spacing)
-        return count * h + (count - 1) * spacing
-    end
-    if needed(height, gap) > avail then
-        height = floor((avail - (count - 1) * gap) / count)
-    end
-    if height < 36 then
-        gap = 0
-        height = floor(avail / count)
-    end
-    if height < 28 then height = 28 end
-    if height > 48 then height = 48 end
-    if height % 2 == 1 then height = height - 1 end
-    return height, gap
-end
-
-local function BorderPiece(parent, coords, layer, sub)
-    local tex = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
-    tex:SetTexture(BORDER_TEX)
-    if tex.SetHorizTile then tex:SetHorizTile(false) end
-    if tex.SetVertTile then tex:SetVertTile(false) end
-    tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-    tex:SetVertexColor(1, 1, 1)
-    return tex
-end
-
-local function TintParts(parts, tint)
-    if not parts or not tint then return end
-    for i = 1, #parts do
-        parts[i]:SetVertexColor(tint[1], tint[2], tint[3], 1)
-    end
-end
+local TAB_H = 32
+local TAB_GAP = 2
 
 local function ApplyTabFace(btn, mode)
-    local tint = TAB_TINT[mode] or TAB_TINT.idle
-    local text = TAB_TEXT[mode] or TAB_TEXT.idle
-    TintParts(btn.parts, tint)
-    TintParts(btn.lipParts, tint)
-    if btn.label then
-        btn.label:SetTextColor(text[1], text[2], text[3], 1)
+    if not btn then return end
+    if mode == "active" then
+        if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, btn) end
+    elseif PanelTemplates_DeselectTab then
+        pcall(PanelTemplates_DeselectTab, btn)
     end
 end
 
-local function BuildTabFace(btn, height, withLabel)
-    local parts = {}
-    local function piece(coords, layer, sub)
-        local tex = BorderPiece(btn, coords, layer, sub)
-        parts[#parts + 1] = tex
-        return tex
-    end
-    -- Same 9-slice corners as the news window (14px Border.tga tiles).
-    local u0, u1, u2, u3 = 0, 7 / 16, 9 / 16, 1
-    local tl = piece({ u0, u1, u0, u1 }, "BACKGROUND", 1)
-    tl:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
-    tl:SetSize(EDGE, EDGE)
-    local bl = piece({ u0, u1, u2, u3 }, "BACKGROUND", 1)
-    bl:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
-    bl:SetSize(EDGE, EDGE)
-    local left = piece({ u0, u1, u1, u2 }, "BACKGROUND", 0)
-    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
-    left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT", 0, 0)
-    local top = piece({ u1, u2, u0, u1 }, "BACKGROUND", 1)
-    top:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
-    top:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, -EDGE)
-    local bottom = piece({ u1, u2, u2, u3 }, "BACKGROUND", 1)
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
-    local center = piece({ u1, u2, u1, u2 }, "BACKGROUND", 0)
-    center:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT", 0, 0)
-    center:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, EDGE)
-    btn.parts = parts
-    if withLabel == false then return end
-
-    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    label:SetJustifyH("CENTER")
-    label:SetJustifyV("MIDDLE")
-    label:SetWordWrap(false)
-    local textLeft = EDGE + 4
-    local textRight = (TAB_W - TAB_OVERLAP) - 6
-    label:SetWidth(max(textRight - textLeft, 24))
-    label:SetPoint("CENTER", btn, "LEFT", (textLeft + textRight) / 2, 0)
-    if ns.UseQuestFont then
-        ns.UseQuestFont(label, TAB_FONT)
-    else
-        label:SetFont("Fonts\\FRIZQT__.TTF", TAB_FONT, "")
-    end
-    btn.label = label
+local function HoldSplashTabSize(btn)
+    if btn._clerkHold then return end
+    btn._clerkHold = true
+    btn:HookScript("OnSizeChanged", function(self)
+        if self._clerkSizing then return end
+        local w, h = self:GetWidth(), self:GetHeight()
+        if math.abs((w or 0) - TAB_W) < 0.5 and math.abs((h or 0) - TAB_H) < 0.5 then
+            return
+        end
+        self._clerkSizing = true
+        self:SetSize(TAB_W, TAB_H)
+        self._clerkSizing = false
+    end)
 end
 
 -- Every tab, including the active one, stays behind the news window. The overlap
@@ -273,13 +190,7 @@ local function StackSplashLayers(panel)
     if not tabs then return end
     for i = 1, #tabs do
         local btn = tabs[i]
-        local level = max(base - 8 - i, 1)
-        btn:SetFrameLevel(level)
-        if btn.lip then
-            btn.lip:Hide()
-            btn.lip:SetFrameLevel(level)
-            if btn.lipMirror then btn.lipMirror:SetFrameLevel(level) end
-        end
+        btn:SetFrameLevel(max(base - 8 - i, 1))
     end
 end
 
@@ -322,35 +233,18 @@ local function ShowVersion(panel, key)
     end)
 end
 
-local function CreateVersionTab(panel)
-    local btn = CreateFrame("Button", nil, panel)
-    btn:SetSize(TAB_W, 48)
+local function CreateVersionTab(panel, index)
+    local name = "CrateClerkSplashTab" .. index
+    local ok, btn = pcall(CreateFrame, "Button", name, panel, "CharacterFrameTabButtonTemplate")
+    if not ok or not btn then
+        btn = CreateFrame("Button", name, panel, "PanelTabButtonTemplate")
+    end
+    btn:SetID(index)
+    btn:SetSize(TAB_W, TAB_H)
     btn:RegisterForClicks("LeftButtonUp")
-    BuildTabFace(btn, 48, true)
-    local lip = CreateFrame("Frame", nil, panel)
-    lip:SetSize(TAB_OVERLAP + 2, 48)
-    lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
-    lip:EnableMouse(false)
-    if lip.SetClipsChildren then lip:SetClipsChildren(true) end
-    local mirror = CreateFrame("Frame", nil, lip)
-    mirror:SetSize(TAB_W, 48)
-    mirror:SetPoint("TOPRIGHT", lip, "TOPRIGHT", 0, 0)
-    mirror:EnableMouse(false)
-    BuildTabFace(mirror, 48, false)
-    btn.lip = lip
-    btn.lipMirror = mirror
-    btn.lipParts = mirror.parts
-    ApplyTabFace(btn, "idle")
+    HoldSplashTabSize(btn)
     btn:SetScript("OnClick", function(self)
         ShowVersion(panel, self.version)
-    end)
-    btn:SetScript("OnEnter", function(self)
-        if panel.activeVersion ~= self.version then
-            ApplyTabFace(self, "hover")
-        end
-    end)
-    btn:SetScript("OnLeave", function(self)
-        ApplyTabFace(self, panel.activeVersion == self.version and "active" or "idle")
     end)
     return btn
 end
@@ -358,29 +252,24 @@ end
 -- Show or hide z-patch tabs to match "Show minor patches", then restack.
 local function LayoutVersionTabs(panel)
     local versions = SplashVersionList()
-    local height, gap = TabMetrics(#versions)
     local buttons = panel.versionTabs or {}
     for i = 1, #versions do
         local btn = buttons[i]
         if not btn then
-            btn = CreateVersionTab(panel)
+            btn = CreateVersionTab(panel, i)
             buttons[i] = btn
         end
         local key = versions[i]
         btn.version = key
-        btn:SetSize(TAB_W, height)
+        btn:SetText(key)
+        btn:SetSize(TAB_W, TAB_H)
         btn:ClearAllPoints()
-        local y = -TAB_TOP - (i - 1) * (height + gap)
+        local y = -TAB_TOP - (i - 1) * (TAB_H + TAB_GAP)
         btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
-        btn.label:SetText(key)
-        btn.lip:SetSize(TAB_OVERLAP + 2, height)
-        btn.lipMirror:SetSize(TAB_W, height)
         btn:Show()
-        btn.lip:Show()
     end
     for i = #versions + 1, #buttons do
         buttons[i]:Hide()
-        if buttons[i].lip then buttons[i].lip:Hide() end
     end
     panel.versionTabs = buttons
     if panel.SetClampRectInsets then
