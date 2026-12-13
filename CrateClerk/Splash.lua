@@ -51,9 +51,10 @@ ns.SPLASH_NOTES = {
 }
 
 -- Base size (20% larger than the original 420×340).
-local SPLASH_W, SPLASH_H = 504, 408
--- Two footer rows: dismiss (above) and Show minor patches (bottom, with Close).
-local FOOTER_H = 72
+local SPLASH_W, SPLASH_H = 504, 436
+-- Notes stop above the Show minor patches row; dismiss sits on the line below that row.
+local FOOTER_H = 50
+local DISMISS_BELOW_FACE = 28
 local SCROLL_W = 18
 
 local function VersionTuple(version)
@@ -309,8 +310,8 @@ local function EnsureSplash()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:SetClampedToScreen(true)
-    -- Room below the frame so the bottom tabs stay on screen.
-    frame:SetClampRectInsets(0, 0, 0, -(NEWS_TAB_H - NEWS_TAB_TUCK))
+    -- Room below the frame for the dismiss row and the bottom tabs.
+    frame:SetClampRectInsets(0, 0, 0, -(NEWS_TAB_H - NEWS_TAB_TUCK + DISMISS_BELOW_FACE))
     if frame.SetClipsChildren then frame:SetClipsChildren(false) end
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
@@ -342,7 +343,7 @@ local function EnsureSplash()
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
 
-    -- Footer: Show minor patches stays on the bottom row with Close. Dismiss sits on the row above.
+    -- Footer: Show minor patches stays on the row with Close. Dismiss sits on the line below it.
     local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     patch:SetSize(18, 18)
     patch:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 14, 16)
@@ -399,7 +400,8 @@ local function EnsureSplash()
 
     local hide = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     hide:SetSize(18, 18)
-    hide:SetPoint("BOTTOMLEFT", patch, "TOPLEFT", 0, 8)
+    -- Below the footer row (Show minor patches), still inside the splash, above the version tabs.
+    hide:SetPoint("TOPLEFT", face, "BOTTOMLEFT", 14, -6)
     hide:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
     local hideRegions = { hide:GetRegions() }
     for i = 1, #hideRegions do
@@ -410,7 +412,7 @@ local function EnsureSplash()
     end
     local hideLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     hideLabel:SetPoint("LEFT", hide, "RIGHT", 4, 0)
-    hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
+    hideLabel:SetPoint("RIGHT", face, "RIGHT", -16, 0)
     hideLabel:SetJustifyH("LEFT")
     hideLabel:SetJustifyV("MIDDLE")
     hideLabel:SetWordWrap(false)
