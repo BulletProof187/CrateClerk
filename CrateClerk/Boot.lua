@@ -143,15 +143,6 @@ local function MigrateMoneyFields(db)
     end
 end
 
--- One-time preview: clear splash dismiss so 2.1.0 news shows after the next /reload.
--- Remove this migrate before tagging v2.1.0 if you do not want it in the release build.
-local function MigrateSplashDismissFor211Preview(db)
-    if db.splashDismissReset211Footer then return end
-    db.splashHideUntil = nil
-    db.splashDismissReset211 = true
-    db.splashDismissReset211Footer = true
-end
-
 local function InitDB()
     CrateClerkDB = CrateClerkDB or {}
     FillDefaults(CrateClerkDB, Fresh())
@@ -159,7 +150,6 @@ local function InitDB()
     MigrateIdKeys(ns.db)
     MigrateMoneyFields(ns.db)
     MigratePlanAims(ns.db)
-    MigrateSplashDismissFor211Preview(ns.db)
     -- Writs are one-time: drop legacy daily-expiry "turned in today" timestamps.
     if ns.ClearLegacyWritDone then ns.ClearLegacyWritDone(ns.db) end
 end

@@ -18,6 +18,7 @@
 - The news window uses the same stock inset frame. Version tabs hang from the bottom (`Splash.lua`, 84×32, tuck 2px, overlap 16px). **Show minor patches** is in the footer, on the row with Close. **2.1.0** is the newest tab and, with **2.0.0**, stays visible without that checkbox. Older z tabs (2.0.3, 2.0.2, 2.0.1) still need it. Bullets match `docs/curseforge/CHANGELOG-2.1.0.txt` and do not repeat the version.
 
 ### Bug fixes
+- `/clerk news` and the splash did nothing after footer relayout (`Splash.lua`): `LayoutSplashFooter` called `LayoutBody` before the local was declared (Lua 5.1 resolves that to a nil global). `LayoutBody` is defined above `LayoutSplashFooter`; `verify.ps1` guards declaration order.
 - Saved native auction prices expire after one day (`NativeScan.lua` `NATIVE_PRICE_AGE`). `CrateClerkDB.nativePrices` stores `{ copper, at }`. An old bare number is rewritten from `nativeScanAt`. Expired prices are ignored, so a later scan can store a higher price. An item this scan did not see is left until its stamp is older than a day.
 - The native full-scan cooldown starts when the replicate dump arrives (`REPLICATE_ITEM_LIST_UPDATE` sets `nativeReplicateAt`), not when the request is sent. A timeout or a failed call does not lock replicate for 15 minutes.
 
@@ -25,7 +26,7 @@
 - Removed unused `ns.NOTARIZED_LABEL`, `ns.DB`, `ns.WritQuestInLog`, `ns.TradeQuestID`, and `ns.IsHighValueWrit`. Bag sparkle still reads the saved sparkle settings. Dropped leftover Plan `steps` strings the 2.0.3 window already did not show. Dropped unused `nativeScanDone`.
 - Version `2.1.0` in TOC `## Version` and `ns.ADDON_VERSION`.
 - News window tab **2.1.0** (`Splash.lua`). This is an x.y release, so the splash shows again when `splashHideUntil` is still `2.0`.
-- CurseForge file `docs/curseforge/CHANGELOG-2.1.0.txt` is the plain list above. Not tagged and not uploaded with this commit.
+- Tag `v2.1.0`: GitHub Release uses this section; CurseForge `docs/curseforge/CHANGELOG-2.1.0.txt` (`releaseType` `release`).
 
 ## 2.0.3
 
