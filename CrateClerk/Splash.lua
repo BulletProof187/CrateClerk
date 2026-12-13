@@ -148,12 +148,14 @@ local function LayoutBody(panel)
 end
 
 -- Left-edge version tabs use the same panel-tab template as the main window.
--- They stay behind the news window; the inner edge still overlaps its border.
+-- The button sits just outside the window. A small tuck meets the border without
+-- covering it. Extra bleed is for the selected-tab art, which draws past the button.
 local TAB_W = 80
-local TAB_OVERLAP = 8
-local TAB_TOP = 38
 local TAB_H = 32
-local TAB_GAP = 2
+local TAB_TUCK = 2
+local TAB_BLEED = 16
+local TAB_TOP = 40
+local TAB_GAP = 8
 
 local function ApplyTabFace(btn, mode)
     if not btn then return end
@@ -179,18 +181,18 @@ local function HoldSplashTabSize(btn)
     end)
 end
 
--- Every tab, including the active one, stays behind the news window. The overlap
--- still tucks under the border so there is no gap.
+-- Tabs paint above the window so the border they share with it is not covered.
+-- The selected tab sits one level higher so its larger art stays whole.
 local function StackSplashLayers(panel)
     local win = panel.face
     if not win then return end
-    local base = (panel:GetFrameLevel() or 0) + 20
-    win:SetFrameLevel(base)
+    local base = (win:GetFrameLevel() or panel:GetFrameLevel() or 1) + 4
     local tabs = panel.versionTabs
     if not tabs then return end
     for i = 1, #tabs do
         local btn = tabs[i]
-        btn:SetFrameLevel(max(base - 8 - i, 1))
+        local active = btn.version and btn.version == panel.activeVersion
+        btn:SetFrameLevel(base + (active and 2 or 0))
     end
 end
 
@@ -264,8 +266,9 @@ local function LayoutVersionTabs(panel)
         btn:SetText(key)
         btn:SetSize(TAB_W, TAB_H)
         btn:ClearAllPoints()
-        local y = -TAB_TOP - (i - 1) * (TAB_H + TAB_GAP)
-        btn:SetPoint("TOPLEFT", panel, "TOPLEFT", -(TAB_W - TAB_OVERLAP), y)
+        local y = -(TAB_TOP + (i - 1) * (TAB_H + TAB_GAP))
+        -- Right edge meets the window. The rest of the tab, including its left border, is outside.
+        btn:SetPoint("TOPRIGHT", panel, "TOPLEFT", TAB_TUCK, y)
         btn:Show()
     end
     for i = #versions + 1, #buttons do
@@ -273,8 +276,10 @@ local function LayoutVersionTabs(panel)
     end
     panel.versionTabs = buttons
     if panel.SetClampRectInsets then
-        panel:SetClampRectInsets(-(TAB_W - TAB_OVERLAP), 0, 0, 0)
+        local left = TAB_W - TAB_TUCK + TAB_BLEED
+        panel:SetClampRectInsets(-left, 0, -TAB_BLEED, -TAB_BLEED)
     end
+    if panel.SetClipsChildren then panel:SetClipsChildren(false) end
     StackSplashLayers(panel)
 end
 
@@ -304,12 +309,14 @@ local function EnsureSplash()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:SetClampedToScreen(true)
+    if frame.SetClipsChildren then frame:SetClipsChildren(false) end
     frame:Hide()
     tinsert(UISpecialFrames, "CrateClerkSplash")
 
     local face = CreateFrame("Frame", "CrateClerkSplashWindow", frame, "BasicFrameTemplateWithInset")
     face:SetAllPoints(frame)
-    face:SetFrameLevel(frame:GetFrameLevel() + 40)
+    face:SetFrameLevel(frame:GetFrameLevel() + 20)
+    if face.SetClipsChildren then face:SetClipsChildren(false) end
     face:SetMovable(false)
     face:EnableMouse(true)
     face:RegisterForDrag("LeftButton")
@@ -328,24 +335,18 @@ local function EnsureSplash()
         xclose:SetScript("OnClick", function() frame:Hide() end)
     end
 
-    -- Header row: right of the centered title, left of the close button.
+    -- Below the title bar, in the content area, clear of the close button and the heading.
     local patchLabel = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     patchLabel:SetJustifyH("RIGHT")
     patchLabel:SetJustifyV("MIDDLE")
     patchLabel:SetWordWrap(false)
     patchLabel:SetText("Show minor patches")
     if ns.UseQuestFont then ns.UseQuestFont(patchLabel, 11) end
-    local rightInset = 46
-    if xclose and xclose.GetWidth then
-        local closeW = xclose:GetWidth() or 32
-        if closeW < 16 then closeW = 32 end
-        rightInset = closeW + 14
-    end
-    patchLabel:SetPoint("RIGHT", face, "TOPRIGHT", -rightInset, -24)
+    patchLabel:SetPoint("RIGHT", face, "TOPRIGHT", -18, -46)
 
     local patch = CreateFrame("CheckButton", nil, face, "UICheckButtonTemplate")
     patch:SetSize(18, 18)
-    patch:SetPoint("RIGHT", patchLabel, "LEFT", -2, 0)
+    patch:SetPoint("RIGHT", patchLabel, "LEFT", -4, 0)
     patch:SetFrameLevel((face:GetFrameLevel() or 1) + 20)
     local patchRegions = { patch:GetRegions() }
     for i = 1, #patchRegions do
@@ -372,8 +373,8 @@ local function EnsureSplash()
     frame.fitPatchHit = FitPatchHit
 
     frame.heading = face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.heading:SetPoint("TOPLEFT", 18, -36)
-    frame.heading:SetPoint("TOPRIGHT", -18, -36)
+    frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
+    frame.heading:SetPoint("TOPRIGHT", patch, "LEFT", -12, 10)
     frame.heading:SetJustifyH("LEFT")
     if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
@@ -404,8 +405,8 @@ local function EnsureSplash()
     hideLabel:SetPoint("RIGHT", close, "LEFT", -10, 0)
 
     local hold = CreateFrame("Frame", nil, face)
-    hold:SetPoint("TOPLEFT", frame.heading, "BOTTOMLEFT", 0, -10)
-    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -46)
+    hold:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -62)
+    hold:SetPoint("TOPRIGHT", face, "TOPRIGHT", -14, -62)
     hold:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 18, FOOTER_H)
     hold:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -14, FOOTER_H)
     frame.scrollHold = hold
