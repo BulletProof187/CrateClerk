@@ -2516,7 +2516,7 @@ local function BuildSheet(parent)
     local foot = CreateFrame("Frame", nil, panel)
     foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 34)
     foot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 16, 2)
-    if foot.SetClipsChildren then foot:SetClipsChildren(true) end
+    if foot.SetClipsChildren then foot:SetClipsChildren(false) end
     foot:Hide()
     panel.footer = foot
     panel.total = foot:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -2576,36 +2576,18 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    -- Top lines up with Get from bank. Width stops just left of that button
-    -- (or Stamp receipt, when that button reaches further left). The list ends
-    -- on a whole row just above the same line.
+    -- Totals sit left of Get from bank. The block grows upward, by whole list rows,
+    -- until every totals line and status line fits above the version line.
     function panel:LayoutStatus()
         local block = self.footer
         local total, status = self.total, self.status
         local bank = self.bankButton
         if not (block and total and status) then return end
-        local topFromBottom = 12 + 22
+        local buttonTop = 12 + 22
         local panelBottom = self:GetBottom()
         local bankTop = bank and bank:GetTop()
         if panelBottom and bankTop then
-            topFromBottom = bankTop - panelBottom
-        end
-        block:ClearAllPoints()
-        block:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 16, topFromBottom)
-        local version = parent.version
-        if version then
-            block:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 12, 6)
-        else
-            block:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 16, 2)
-        end
-        local listTop = 162
-        local panelH = self:GetHeight() or 0
-        local minBottom = topFromBottom + 4
-        if panelH > listTop + minBottom + PLAN_ROW_H then
-            local rows = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
-            if rows < 1 then rows = 1 end
-            local bottom = panelH - listTop - rows * PLAN_ROW_H
-            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
+            buttonTop = bankTop - panelBottom
         end
         local width
         local panelLeft = self:GetLeft()
@@ -2631,6 +2613,51 @@ local function BuildSheet(parent)
         block:SetWidth(width)
         total:SetWidth(width)
         status:SetWidth(width)
+        local function blockH(fs, linePx)
+            local text = fs:GetText()
+            if not text or text == "" then return 0 end
+            local explicit = 1
+            for _ in tostring(text):gmatch("\n") do explicit = explicit + 1 end
+            local measured = fs:GetStringHeight() or 0
+            if measured > 4 then return measured end
+            return explicit * linePx
+        end
+        local totalH = blockH(total, 16)
+        local statusH = blockH(status, 14)
+        local textGap = (totalH > 0 and statusH > 0) and 2 or 0
+        local contentH = totalH + textGap + statusH
+        if contentH < 1 then contentH = 1 end
+        local version = parent.version
+        local below = 0
+        if version and version:GetTop() and panelBottom then
+            below = panelBottom - (version:GetTop() + 6)
+        end
+        if below < 0 then below = 0 end
+        -- At least the button row. Taller text moves the top up so nothing is cut off.
+        local bandTop = buttonTop
+        if contentH > buttonTop + below then
+            bandTop = contentH - below
+        end
+        block:ClearAllPoints()
+        block:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 16, bandTop)
+        if version then
+            block:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 12, 6)
+        else
+            block:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 16, 2)
+        end
+        local listTop = 162
+        local panelH = self:GetHeight() or 0
+        local minRows = 3
+        local minBottom = bandTop + 4
+        if panelH > listTop + PLAN_ROW_H then
+            local maxRows = floor((panelH - listTop - 4) / PLAN_ROW_H)
+            if maxRows < 1 then maxRows = 1 end
+            local rowsForText = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
+            if rowsForText < minRows then rowsForText = minRows end
+            if rowsForText > maxRows then rowsForText = maxRows end
+            local bottom = panelH - listTop - rowsForText * PLAN_ROW_H
+            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
+        end
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
@@ -2903,25 +2930,25 @@ local function BuildSheet(parent)
             self.total:SetText("")
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:Hide() end
         else
-            local footer = format("Estimate: %s", ns.Coins(plan.total))
+            local head = format("Estimate: %s", ns.Coins(plan.total))
             if plan.scanned then
-                footer = footer .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
+                head = head .. format("    Listed now: %s", ns.Coins(plan.liveTotal))
             end
             if (plan.repTotal or 0) > 0 then
                 local repText = ns.Grouped and ns.Grouped(plan.repTotal) or tostring(plan.repTotal)
-                footer = footer .. format("    Rep: +%s", repText)
+                head = head .. format("    Rep: +%s", repText)
             end
+            local netLine
             if not plan.scanned then
-                footer = footer .. "    Real net profit: |cff808080—|r"
+                netLine = "Real net profit: |cff808080—|r"
             elseif plan.realNetTotal ~= nil then
                 local net = plan.realNetTotal
                 local label = net < 0 and "Real net loss:" or "Real net profit:"
-                footer = footer .. "    " .. label .. " " .. ns.Coins(net, nil, true)
-                footer = footer .. RoISuffix(net, plan.realNetCost)
+                netLine = label .. " " .. ns.Coins(net, nil, true) .. RoISuffix(net, plan.realNetCost)
             else
-                footer = footer .. "    Real net profit: |cff808080no prices|r"
+                netLine = "Real net profit: |cff808080no prices|r"
             end
-            self.total:SetText(footer)
+            self.total:SetText(head .. "\n" .. netLine)
             if ns.frame and ns.frame.bankNote then ns.frame.bankNote:SetShown(usedBank) end
         end
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
