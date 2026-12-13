@@ -2389,15 +2389,27 @@ local function BuildSheet(parent)
         bar:SetValueStep(PLAN_ROW_H)
         bar:SetValue(0)
         bar:Hide()
+        local function RowScroll(value, maxScroll)
+            value = value or 0
+            maxScroll = maxScroll or 0
+            local stepped = floor(value / PLAN_ROW_H + 0.5) * PLAN_ROW_H
+            if stepped < 0 then stepped = 0 end
+            if stepped > maxScroll then stepped = maxScroll end
+            return stepped
+        end
         bar:SetScript("OnValueChanged", function(self, value)
-            scroll:SetVerticalScroll(value or 0)
+            local _, maxScroll = self:GetMinMaxValues()
+            local stepped = RowScroll(value, maxScroll)
+            if abs((value or 0) - stepped) > 0.5 then
+                self:SetValue(stepped)
+                return
+            end
+            scroll:SetVerticalScroll(stepped)
         end)
         scroll:EnableMouseWheel(true)
         scroll:SetScript("OnMouseWheel", function(self, delta)
             local _, maxScroll = bar:GetMinMaxValues()
-            maxScroll = maxScroll or 0
-            local next = max(0, min(maxScroll, (bar:GetValue() or 0) - delta * 24))
-            bar:SetValue(next)
+            bar:SetValue(RowScroll((bar:GetValue() or 0) - delta * PLAN_ROW_H, maxScroll or 0))
         end)
         local function SyncBar()
             local range = max(scroll:GetVerticalScrollRange() or 0, 0)
@@ -2424,8 +2436,8 @@ local function BuildSheet(parent)
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
     listHold:SetPoint("TOPLEFT", 16, -162)
-    -- Bottom sits just above the totals band. The writ-by-writ steps list used to live in that gap.
-    listHold:SetPoint("BOTTOMRIGHT", -14, 96)
+    -- Bottom is moved in LayoutStatus so the list ends on a whole row, just above the button row.
+    listHold:SetPoint("BOTTOMRIGHT", -14, 40)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(PLAN_ROW_W, 1)
     scroll:SetScrollChild(content)
@@ -2500,10 +2512,9 @@ local function BuildSheet(parent)
     end
     for _ = 1, 30 do AddPlanRow() end
     panel.content = content
-    -- Totals sit in the open band under the list: left edge of the sheet, ending
-    -- just before Get from bank. The version and price-source line stay below this band.
+    -- Totals share the top of the Get from bank row. The version line stays below this band.
     local foot = CreateFrame("Frame", nil, panel)
-    foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 90)
+    foot:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 16, 34)
     foot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 16, 2)
     if foot.SetClipsChildren then foot:SetClipsChildren(true) end
     foot:Hide()
@@ -2565,13 +2576,37 @@ local function BuildSheet(parent)
     end)
     panel.buyButton, panel.skip, panel.bankButton = buyButton, skip, bankButton
 
-    -- Width stops just left of Get from bank (or Stamp receipt, when that button
-    -- reaches further left). Lines stay left-aligned and wrap inside that width.
+    -- Top lines up with Get from bank. Width stops just left of that button
+    -- (or Stamp receipt, when that button reaches further left). The list ends
+    -- on a whole row just above the same line.
     function panel:LayoutStatus()
         local block = self.footer
         local total, status = self.total, self.status
         local bank = self.bankButton
         if not (block and total and status) then return end
+        local topFromBottom = 12 + 22
+        local panelBottom = self:GetBottom()
+        local bankTop = bank and bank:GetTop()
+        if panelBottom and bankTop then
+            topFromBottom = bankTop - panelBottom
+        end
+        block:ClearAllPoints()
+        block:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 16, topFromBottom)
+        local version = parent.version
+        if version then
+            block:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 12, 6)
+        else
+            block:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 16, 2)
+        end
+        local listTop = 162
+        local panelH = self:GetHeight() or 0
+        local minBottom = topFromBottom + 4
+        if panelH > listTop + minBottom + PLAN_ROW_H then
+            local rows = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
+            if rows < 1 then rows = 1 end
+            local bottom = panelH - listTop - rows * PLAN_ROW_H
+            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
+        end
         local width
         local panelLeft = self:GetLeft()
         local limitLeft = bank and bank:GetLeft()
