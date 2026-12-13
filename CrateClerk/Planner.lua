@@ -1373,8 +1373,9 @@ local function AskCommodity(prefix)
     Later(PRICE_WAIT, "pricing", (prefix or "") .. " No final price. Click Check price to ask again.", "ready")
 end
 
--- Plan rows are 16px. Proceed scrolls this row to the top of the list when it is off screen.
-local PLAN_ROW_H = 16
+-- Plan rows are 18px so the 14px number face outline is not clipped.
+-- Proceed scrolls this row to the top of the list when it is off screen.
+local PLAN_ROW_H = 18
 
 local function ScrollBuyLineIntoView(line)
     local scroll = sheet and sheet.listScroll
@@ -2154,6 +2155,9 @@ local COLS = {
 }
 local PLAN_ROW_W = 0
 for _, col in ipairs(COLS) do PLAN_ROW_W = PLAN_ROW_W + col.width end
+local PLAN_NUMBER_CELL = {
+    need = true, have = true, buy = true, est = true, live = true, realNet = true,
+}
 
 local function MakeCheck(parent, label, x, y, apply)
     local box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
@@ -2380,7 +2384,7 @@ local function BuildSheet(parent)
         bar:SetPoint("TOPRIGHT", hold, "TOPRIGHT", 0, -16)
         bar:SetPoint("BOTTOMRIGHT", hold, "BOTTOMRIGHT", 0, 16)
         bar:SetMinMaxValues(0, 0)
-        bar:SetValueStep(16)
+        bar:SetValueStep(PLAN_ROW_H)
         bar:SetValue(0)
         bar:Hide()
         bar:SetScript("OnValueChanged", function(self, value)
@@ -2444,7 +2448,11 @@ local function BuildSheet(parent)
             font:SetWidth(col.width - 6)
             font:SetJustifyH(col.justify or "RIGHT")
             font:SetWordWrap(false)
-            ns.UseQuestFont(font, 12)
+            if PLAN_NUMBER_CELL[col.key] and NumberFontNormalRight then
+                font:SetFontObject(NumberFontNormalRight)
+            else
+                ns.UseQuestFont(font, 12)
+            end
             row.cells[col.key] = font
             cx = cx + col.width
         end

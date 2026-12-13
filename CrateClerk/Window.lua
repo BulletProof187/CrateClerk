@@ -5,7 +5,7 @@ local ADDON, ns = ...
 local format = string.format
 local UNKNOWN = "|cffb4b4bc??|r"
 local DIM = "|cffb4b4bc-|r"
-local ROW_H, HEAD_H = 16, 18
+local ROW_H, HEAD_H = 18, 18
 local FILTER_H = 22
 local FILTER_HINT = "Filter by name or related items"
 -- The frame already inherits BasicFrameTemplateWithInset (rock, title tile, marble inset, close).
@@ -1067,7 +1067,6 @@ local function EnsureRow(index)
     row.cells = {}
     for i = 1, 12 do
         local font = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        ns.UseQuestFont(font, 12)
         font:SetWordWrap(false)
         row.cells[i] = font
     end
@@ -1113,6 +1112,19 @@ local function EnsureRow(index)
     return row
 end
 
+local NUMBER_CELL = {
+    empty = true, fill = true, coin = true, each = true,
+    writ = true, materials = true, sum = true, net = true, receipt = true,
+}
+
+local function ApplyCellFont(font, key)
+    if NUMBER_CELL[key] and NumberFontNormalRight then
+        font:SetFontObject(NumberFontNormalRight)
+        return
+    end
+    ns.UseQuestFont(font, 12)
+end
+
 local function PlaceCells(row, cols)
     local x = 0
     for i, col in ipairs(cols) do
@@ -1120,6 +1132,7 @@ local function PlaceCells(row, cols)
         font:ClearAllPoints()
         font:SetPoint("LEFT", x + 2, 0)
         font:SetWidth(col.width - 4)
+        ApplyCellFont(font, col.key)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText("")
         font:Show()
