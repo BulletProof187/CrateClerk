@@ -847,15 +847,17 @@ function ns.SealedWritExpected(itemID)
     return rep, total / n, approximate
 end
 
--- Average Writs-tab Cost per rep for incomplete writs of a sealed-writ rank.
+-- Average Writs-tab Cost per rep for a sealed-writ rank.
+-- Same writs as SealedWritExpected: every non-skipped writ of that rank, including
+-- ones already turned in. A row with no price has no each and stays out of the mean.
 -- Returns average copper-per-rep cost, or nil when no priced row exists for that rank.
 function ns.SealedWritAvgEach(rank)
     if not rank or not ns.WRITS then return nil end
     local sum, n = 0, 0
     for _, order in ipairs(ns.WRITS) do
-        if order.rank == rank and not ns.WritDone(order) then
-            local row = ns.ScoreWrit(order)
-            if row.each then
+        if order.rank == rank then
+            local ok, row = pcall(ns.ScoreWrit, order)
+            if ok and type(row) == "table" and row.each then
                 sum = sum + row.each
                 n = n + 1
             end
@@ -867,7 +869,7 @@ end
 
 -- Best Special Deliveries sealed-writ choice from live Writs-tab Cost per rep averages.
 -- Cost per rep is copper cost per reputation; the best free reward is the rank with the
--- *lowest* average among incomplete priced writs of that rank.
+-- *lowest* average among priced writs of that rank, completed ones included.
 -- Returns label, rank, avgEach — or nil when no choice has prices.
 function ns.BestSealedWritChoice()
     local bag = ns.SEALED_WRIT_BY_RANK
