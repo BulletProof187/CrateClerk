@@ -139,6 +139,23 @@ local function SyncScrollBar(panel)
     end
 end
 
+local function LayoutBody(panel)
+    local body = panel.body
+    local content = panel.scrollContent
+    local scroll = panel.scroll
+    if not (body and content and scroll) then return end
+    local width = max((scroll:GetWidth() or 1) - 4, 40)
+    body:SetWidth(width)
+    -- Height follows wrapped text; pad so the last line clears the clip edge.
+    local textH = body:GetStringHeight() or 0
+    local height = max(textH + 8, scroll:GetHeight() or 1)
+    content:SetSize(width, height)
+    body:ClearAllPoints()
+    body:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+    body:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+    SyncScrollBar(panel)
+end
+
 -- Dismiss visible: Don't show on the bottom row with Close; Show minor patches one row above.
 -- Dismiss hidden (/clerk news after dismiss): Show minor patches on the bottom row.
 local function LayoutSplashFooter(panel)
@@ -169,23 +186,6 @@ local function LayoutSplashFooter(panel)
 
     if panel.fitPatchHit then panel.fitPatchHit() end
     LayoutBody(panel)
-end
-
-local function LayoutBody(panel)
-    local body = panel.body
-    local content = panel.scrollContent
-    local scroll = panel.scroll
-    if not (body and content and scroll) then return end
-    local width = max((scroll:GetWidth() or 1) - 4, 40)
-    body:SetWidth(width)
-    -- Height follows wrapped text; pad so the last line clears the clip edge.
-    local textH = body:GetStringHeight() or 0
-    local height = max(textH + 8, scroll:GetHeight() or 1)
-    content:SetSize(width, height)
-    body:ClearAllPoints()
-    body:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
-    body:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
-    SyncScrollBar(panel)
 end
 
 -- Bottom tabs, same anchors as the main window (Window.lua MAIN_TAB_*).
@@ -331,7 +331,17 @@ local function ShowVisibleVersion(panel, preferKey)
     if key then ShowVersion(panel, key) end
 end
 
+local SPLASH_FRAME_REV = 1
+
+local function SplashFrameComplete(panel)
+    return panel and panel.face and panel.patchBox and panel.hideBox
+        and panel.hideLabel and panel.scrollHold and panel.body
+end
+
 local function EnsureSplash()
+    if frame and (frame._splashRev ~= SPLASH_FRAME_REV or not SplashFrameComplete(frame)) then
+        frame = nil
+    end
     if frame then return frame end
     -- Holder stays empty so the window face can paint above the tabs.
     frame = CreateFrame("Frame", "CrateClerkSplash", UIParent)
@@ -511,6 +521,7 @@ local function EnsureSplash()
     frame.scrollBar = bar
     frame.scrollContent = content
     frame.body = body
+    frame._splashRev = SPLASH_FRAME_REV
     ns.splashFrame = frame
 
     frame:HookScript("OnSizeChanged", function()
@@ -547,6 +558,10 @@ function ns.ShowSplash(force)
         return
     end
     local panel = EnsureSplash()
+    if not SplashFrameComplete(panel) then
+        ns.Say("Release notes window failed to load.")
+        return
+    end
     if ns.ApplyScale then ns.ApplyScale() end
     panel.hideBox:SetChecked(false)
     -- Only offer dismiss when this is an automatic significant-update show.
