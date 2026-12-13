@@ -147,52 +147,42 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Left-edge version tabs use the same panel-tab template as the main window.
--- The button sits just outside the window. A small tuck meets the border without
--- covering it. Extra bleed is for the selected-tab art, which draws past the button.
-local TAB_W = 80
-local TAB_H = 32
-local TAB_TUCK = 2
-local TAB_BLEED = 16
+-- Side tabs are not the bottom-tab template. That art leaves the edge which meets
+-- the parent open, so tucking it against this window always hid one side.
+-- These are closed rectangles, fully left of the window, with a gap.
+local TAB_W = 76
+local TAB_H = 26
+local TAB_GAP_X = 6
 local TAB_TOP = 40
-local TAB_GAP = 8
+local TAB_GAP = 6
+local TAB_EDGE = 2
 
 local function ApplyTabFace(btn, mode)
-    if not btn then return end
-    if mode == "active" then
-        if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, btn) end
-    elseif PanelTemplates_DeselectTab then
-        pcall(PanelTemplates_DeselectTab, btn)
+    if not btn or not btn.edgeTop then return end
+    local active = mode == "active"
+    local r, g, b = 0.55, 0.48, 0.32
+    if active then r, g, b = 1, 0.82, 0 end
+    btn.edgeTop:SetColorTexture(r, g, b, 1)
+    btn.edgeBottom:SetColorTexture(r, g, b, 1)
+    btn.edgeLeft:SetColorTexture(r, g, b, 1)
+    btn.edgeRight:SetColorTexture(r, g, b, 1)
+    local text = btn:GetFontString()
+    if text then
+        if active then
+            text:SetTextColor(1, 0.82, 0)
+        else
+            text:SetTextColor(0.95, 0.9, 0.78)
+        end
     end
 end
 
-local function HoldSplashTabSize(btn)
-    if btn._clerkHold then return end
-    btn._clerkHold = true
-    btn:HookScript("OnSizeChanged", function(self)
-        if self._clerkSizing then return end
-        local w, h = self:GetWidth(), self:GetHeight()
-        if math.abs((w or 0) - TAB_W) < 0.5 and math.abs((h or 0) - TAB_H) < 0.5 then
-            return
-        end
-        self._clerkSizing = true
-        self:SetSize(TAB_W, TAB_H)
-        self._clerkSizing = false
-    end)
-end
-
--- Tabs paint above the window so the border they share with it is not covered.
--- The selected tab sits one level higher so its larger art stays whole.
 local function StackSplashLayers(panel)
     local win = panel.face
-    if not win then return end
-    local base = (win:GetFrameLevel() or panel:GetFrameLevel() or 1) + 4
     local tabs = panel.versionTabs
-    if not tabs then return end
+    if not (win and tabs) then return end
+    local base = (win:GetFrameLevel() or 1) + 2
     for i = 1, #tabs do
-        local btn = tabs[i]
-        local active = btn.version and btn.version == panel.activeVersion
-        btn:SetFrameLevel(base + (active and 2 or 0))
+        tabs[i]:SetFrameLevel(base)
     end
 end
 
@@ -236,18 +226,41 @@ local function ShowVersion(panel, key)
 end
 
 local function CreateVersionTab(panel, index)
-    local name = "CrateClerkSplashTab" .. index
-    local ok, btn = pcall(CreateFrame, "Button", name, panel, "CharacterFrameTabButtonTemplate")
-    if not ok or not btn then
-        btn = CreateFrame("Button", name, panel, "PanelTabButtonTemplate")
-    end
+    local btn = CreateFrame("Button", "CrateClerkSplashTab" .. index, panel)
     btn:SetID(index)
     btn:SetSize(TAB_W, TAB_H)
     btn:RegisterForClicks("LeftButtonUp")
-    HoldSplashTabSize(btn)
+    local fill = btn:CreateTexture(nil, "BACKGROUND")
+    fill:SetPoint("TOPLEFT", TAB_EDGE, -TAB_EDGE)
+    fill:SetPoint("BOTTOMRIGHT", -TAB_EDGE, TAB_EDGE)
+    fill:SetColorTexture(0.07, 0.06, 0.05, 0.94)
+    local function Edge()
+        local tex = btn:CreateTexture(nil, "BORDER")
+        tex:SetColorTexture(1, 0.82, 0, 1)
+        return tex
+    end
+    local top, bottom, left, right = Edge(), Edge(), Edge(), Edge()
+    top:SetPoint("TOPLEFT", 0, 0)
+    top:SetPoint("TOPRIGHT", 0, 0)
+    top:SetHeight(TAB_EDGE)
+    bottom:SetPoint("BOTTOMLEFT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", 0, 0)
+    bottom:SetHeight(TAB_EDGE)
+    left:SetPoint("TOPLEFT", 0, 0)
+    left:SetPoint("BOTTOMLEFT", 0, 0)
+    left:SetWidth(TAB_EDGE)
+    right:SetPoint("TOPRIGHT", 0, 0)
+    right:SetPoint("BOTTOMRIGHT", 0, 0)
+    right:SetWidth(TAB_EDGE)
+    btn.edgeTop, btn.edgeBottom, btn.edgeLeft, btn.edgeRight = top, bottom, left, right
+    local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("CENTER", 0, 0)
+    if ns.UseQuestFont then ns.UseQuestFont(text, 12) end
+    btn:SetFontString(text)
     btn:SetScript("OnClick", function(self)
         ShowVersion(panel, self.version)
     end)
+    ApplyTabFace(btn, "idle")
     return btn
 end
 
@@ -267,17 +280,18 @@ local function LayoutVersionTabs(panel)
         btn:SetSize(TAB_W, TAB_H)
         btn:ClearAllPoints()
         local y = -(TAB_TOP + (i - 1) * (TAB_H + TAB_GAP))
-        -- Right edge meets the window. The rest of the tab, including its left border, is outside.
-        btn:SetPoint("TOPRIGHT", panel, "TOPLEFT", TAB_TUCK, y)
+        -- Fully outside the window. The gap keeps every edge off the frame border.
+        btn:SetPoint("TOPRIGHT", panel, "TOPLEFT", -TAB_GAP_X, y)
         btn:Show()
+        local mode = (btn.version == panel.activeVersion) and "active" or "idle"
+        ApplyTabFace(btn, mode)
     end
     for i = #versions + 1, #buttons do
         buttons[i]:Hide()
     end
     panel.versionTabs = buttons
     if panel.SetClampRectInsets then
-        local left = TAB_W - TAB_TUCK + TAB_BLEED
-        panel:SetClampRectInsets(-left, 0, -TAB_BLEED, -TAB_BLEED)
+        panel:SetClampRectInsets(-(TAB_W + TAB_GAP_X), 0, 0, 0)
     end
     if panel.SetClipsChildren then panel:SetClipsChildren(false) end
     StackSplashLayers(panel)
