@@ -2238,7 +2238,7 @@ local function BuildSheet(parent)
     edit:SetMaxLetters(24)
     panel.edit = edit
 
-    -- One row (mutual exclusive radios): Favor | Reputation | Everything profitable | Build.
+    -- Radios and Build list sit on the line under the aim box. Ignore bags / bank / Restock stay on the right.
     local syncing = false
     local function SaveShownAim()
         local kind = ns.db.goalKind or "favor"
@@ -2265,7 +2265,7 @@ local function BuildSheet(parent)
         panel:Sync()
     end)
     panel.favor:ClearAllPoints()
-    panel.favor:SetPoint("LEFT", edit, "RIGHT", 8, 0)
+    panel.favor:SetPoint("TOPLEFT", 16, -56)
     panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
         if on then
             if not syncing then SaveShownAim() end
@@ -2329,16 +2329,16 @@ local function BuildSheet(parent)
     end)
     panel.inv = inv
 
-    panel.writs = MakeCheck(panel, "Include writs", 16, -52, function(on) ns.db.planWrits = on end)
-    panel.receipts = MakeCheck(panel, "Include receipts", 140, -52, function(on) ns.db.planReceipts = on end)
-    panel.balance = MakeCheck(panel, "Count Favor on hand", 300, -52, function(on) ns.db.planBalance = on end)
+    panel.writs = MakeCheck(panel, "Include writs", 16, -78, function(on) ns.db.planWrits = on end)
+    panel.receipts = MakeCheck(panel, "Include receipts", 140, -78, function(on) ns.db.planReceipts = on end)
+    panel.balance = MakeCheck(panel, "Count Favor on hand", 300, -78, function(on) ns.db.planBalance = on end)
     -- aim label kept for Sync show/hide with the goal edit when Everything profitable is on.
     panel.aim = aim
 
     -- Writ materials controls in their own box.
     local writBox = CreateFrame("Frame", nil, panel)
     writBox:SetSize(260, 30)
-    writBox:SetPoint("TOPLEFT", 14, -74)
+    writBox:SetPoint("TOPLEFT", 14, -106)
     StrokeBox(writBox, 0.62, 0.55, 0.32, 1)
     local writFill = writBox:CreateTexture(nil, "BACKGROUND")
     writFill:SetAllPoints()
@@ -2364,7 +2364,7 @@ local function BuildSheet(parent)
     local x = 16
     for _, col in ipairs(COLS) do
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        font:SetPoint("TOPLEFT", x, -112)
+        font:SetPoint("TOPLEFT", x, -144)
         font:SetWidth(col.width - 6)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText(col.title)
@@ -2421,7 +2421,7 @@ local function BuildSheet(parent)
     end
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
-    listHold:SetPoint("TOPLEFT", 16, -130)
+    listHold:SetPoint("TOPLEFT", 16, -162)
     -- Bottom sits just above Estimate. The writ-by-writ steps list used to live in that gap.
     listHold:SetPoint("BOTTOMRIGHT", -14, 96)
     local content = CreateFrame("Frame", nil, scroll)
