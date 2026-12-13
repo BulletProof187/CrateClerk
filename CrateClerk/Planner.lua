@@ -1569,6 +1569,35 @@ function ns.ComputePlanRealNets(list)
     end
 end
 
+-- Same outcome formula as Real net (coin minus each part's cost), priced from the
+-- Estimate column unit (line.unit). Gap rows are not outcomes, so they stay out
+-- the way Estimate leaves them out. No live ladder and no saved-price fallback.
+-- Nil when nothing can be priced, or any committed outcome is missing a unit.
+local function EstimateNet(list)
+    if not list then return nil, nil end
+    local sum, costSum = 0, 0
+    local saw = false
+    for _, outcome in ipairs(list.outcomes or {}) do
+        saw = true
+        local spent = 0
+        for _, part in ipairs(outcome.parts or {}) do
+            local count = part.count or 0
+            local cost = 0
+            if count > 0 then
+                local line = list.byID and list.byID[part.id]
+                local unit = line and not line.priceGap and line.unit
+                if not unit or unit <= 0 then return nil, nil end
+                cost = unit * count
+            end
+            spent = spent + cost
+        end
+        sum = sum + (outcome.coin or 0) - spent
+        costSum = costSum + spent
+    end
+    if not saw then return nil, nil end
+    return sum, costSum
+end
+
 -- Footer "RoI: N%". N = real net / subtracted cost * 100, nearest whole percent.
 -- Missing net or cost, or a zero cost, omits the entry.
 local function RoISuffix(net, cost)
@@ -2989,14 +3018,21 @@ local function BuildSheet(parent)
                 head = head .. format("    Rep: +%s", repText)
             end
             local netLine
-            if not plan.scanned then
-                netLine = "Real net profit: |cff808080—|r"
-            elseif plan.realNetTotal ~= nil then
+            local ahOpen = ns.AuctionHouseOpen and ns.AuctionHouseOpen()
+            if plan.scanned and ahOpen and plan.realNetTotal ~= nil then
                 local net = plan.realNetTotal
                 local label = net < 0 and "Real net loss:" or "Real net profit:"
                 netLine = label .. " " .. ns.Coins(net, nil, true) .. RoISuffix(net, plan.realNetCost)
-            else
+            elseif plan.scanned and ahOpen then
                 netLine = "Real net profit: |cff808080no prices|r"
+            else
+                local net, cost = EstimateNet(plan)
+                if net == nil then
+                    netLine = "Estimate net profit: |cff808080—|r"
+                else
+                    local label = net < 0 and "Estimate net loss:" or "Estimate net profit:"
+                    netLine = label .. " " .. ns.Coins(net, nil, true) .. RoISuffix(net, cost)
+                end
             end
             self.net:SetText(netLine)
             self.total:SetText(head)
