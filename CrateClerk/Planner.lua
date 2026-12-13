@@ -1257,6 +1257,33 @@ function ns.FinishPlan(list)
     return list
 end
 
+-- Same scoring and commit path as the old owned-writs button.
+local function OwnedWritList()
+    local list = Blank("writs", 0)
+    local seen = {}
+    for _, order in ipairs(ns.WRITS or {}) do
+        local writID = ns.WritItemID(order)
+        if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
+            local owned = ns.CountItem(writID) or 0
+            if owned > 0 then
+                seen[writID] = true
+                local row = ns.ScoreWrit and ns.ScoreWrit(order)
+                if row and row.writID then
+                    local writOrder = row.order
+                    local writLive = PlanUnit(row.writID)
+                    local matLive = writOrder and PlanUnit(writOrder.item)
+                    if not writLive or writLive <= 0 or not matLive or matLive <= 0 then
+                        CommitGapWrit(list, row)
+                    else
+                        CommitWrit(list, row)
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
 function ns.BuildPlan()
     local db = ns.db
     local list
@@ -1266,6 +1293,8 @@ function ns.BuildPlan()
         local budget = tonumber(db.planBudgetCopper)
         if not budget or budget <= 0 then budget = nil end
         list = ns.PlanProfit(budget)
+    elseif db.goalKind == "owned" then
+        list = OwnedWritList()
     else
         list = ns.PlanFavor(tonumber(db.planFavorAim))
     end
@@ -2194,31 +2223,8 @@ local function MakeRadio(parent, label, x, y, apply)
     return box
 end
 
-local function StrokeBox(frame, r, g, b, a)
-    a = a or 1
-    local top = frame:CreateTexture(nil, "BORDER")
-    top:SetColorTexture(r, g, b, a)
-    top:SetHeight(1)
-    top:SetPoint("TOPLEFT", 0, 0)
-    top:SetPoint("TOPRIGHT", 0, 0)
-    local bottom = frame:CreateTexture(nil, "BORDER")
-    bottom:SetColorTexture(r, g, b, a)
-    bottom:SetHeight(1)
-    bottom:SetPoint("BOTTOMLEFT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", 0, 0)
-    local left = frame:CreateTexture(nil, "BORDER")
-    left:SetColorTexture(r, g, b, a)
-    left:SetWidth(1)
-    left:SetPoint("TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", 0, 0)
-    local right = frame:CreateTexture(nil, "BORDER")
-    right:SetColorTexture(r, g, b, a)
-    right:SetWidth(1)
-    right:SetPoint("TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", 0, 0)
-end
-
 local function BuildSheet(parent)
+    local BuyReadyWrits
     local panel = CreateFrame("Frame", "CrateClerkPlan", parent)
     panel:SetPoint("TOPLEFT", 12, -32)
     panel:SetPoint("BOTTOMRIGHT", -12, 48)
@@ -2250,13 +2256,12 @@ local function BuildSheet(parent)
                 local copper = ns.ParseMoney(raw)
                 if copper and copper > 0 then ns.db.planBudgetCopper = copper end
             end
-        else
+        elseif kind == "rep" then
             local goal = tonumber(edit:GetText())
-            if ns.db.goalKind == "rep" then
-                ns.db.planRepAim = (goal and goal > 0) and goal or nil
-            else
-                ns.db.planFavorAim = (goal and goal > 0) and goal or nil
-            end
+            ns.db.planRepAim = (goal and goal > 0) and goal or nil
+        elseif kind == "favor" then
+            local goal = tonumber(edit:GetText())
+            ns.db.planFavorAim = (goal and goal > 0) and goal or nil
         end
     end
     panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
@@ -2286,14 +2291,32 @@ local function BuildSheet(parent)
     end)
     panel.profit:ClearAllPoints()
     panel.profit:SetPoint("LEFT", panel.rep.label, "RIGHT", 6, 0)
+    panel.owned = MakeRadio(panel, "Owned writs", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "owned"
+        end
+        panel:Sync()
+    end)
+    panel.owned:ClearAllPoints()
+    panel.owned:SetPoint("LEFT", panel.profit.label, "RIGHT", 6, 0)
+    panel.owned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Owned writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.owned:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     local build = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     build:SetSize(90, 22)
-    build:SetPoint("LEFT", panel.profit.label, "RIGHT", 8, 0)
+    build:SetPoint("LEFT", panel.owned.label, "RIGHT", 8, 0)
     build:SetText("Build list")
     build:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Build list", 1, 0.82, 0)
-        GameTooltip:AddLine("Build a Favor, reputation, or Profit shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
+        GameTooltip:AddLine("Build a Favor, reputation, Profit, or Owned writs shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     build:SetScript("OnLeave", function()
@@ -2337,36 +2360,14 @@ local function BuildSheet(parent)
     -- aim label kept for Sync show/hide with the goal edit when Everything profitable is on.
     panel.aim = aim
 
-    -- Writ materials controls in their own box.
-    local writBox = CreateFrame("Frame", nil, panel)
-    writBox:SetSize(260, 30)
-    writBox:SetPoint("TOPLEFT", 14, -106)
-    StrokeBox(writBox, 0.62, 0.55, 0.32, 1)
-    local writFill = writBox:CreateTexture(nil, "BACKGROUND")
-    writFill:SetAllPoints()
-    writFill:SetColorTexture(0.16, 0.15, 0.12, 0.55)
-    panel.writBox = writBox
-
-    panel.readyWrits = CreateFrame("Button", nil, writBox, "UIPanelButtonTemplate")
-    panel.readyWrits:SetSize(244, 22)
-    panel.readyWrits:SetPoint("LEFT", writBox, "LEFT", 6, 0)
-    panel.readyWrits:SetText("Buy items for owned writs")
-    panel.readyWrits:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Buy items for owned writs", 1, 0.82, 0)
-        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    panel.readyWrits:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
     -- +dupes removed: writs are one-time; each unfinished title is counted once.
     panel.dupes = nil
 
+    local PLAN_LIST_TOP = 126
     local x = 16
     for _, col in ipairs(COLS) do
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        font:SetPoint("TOPLEFT", x, -144)
+        font:SetPoint("TOPLEFT", x, -108)
         font:SetWidth(col.width - 6)
         font:SetJustifyH(col.justify or "RIGHT")
         font:SetText(col.title)
@@ -2435,7 +2436,7 @@ local function BuildSheet(parent)
     end
 
     local listHold, scroll = MakePlanScroll("CrateClerkPlanListScroll", panel)
-    listHold:SetPoint("TOPLEFT", 16, -162)
+    listHold:SetPoint("TOPLEFT", 16, -PLAN_LIST_TOP)
     -- Bottom is moved in LayoutStatus so the list ends on a whole row, just above the button row.
     listHold:SetPoint("BOTTOMRIGHT", -14, 40)
     local content = CreateFrame("Frame", nil, scroll)
@@ -2645,7 +2646,7 @@ local function BuildSheet(parent)
         else
             block:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 16, 2)
         end
-        local listTop = 162
+        local listTop = PLAN_LIST_TOP
         local panelH = self:GetHeight() or 0
         local minRows = 3
         local minBottom = bandTop + 4
@@ -2680,17 +2681,24 @@ local function BuildSheet(parent)
         local db = ns.db
         local book = ns.PriceBook()
         local kind = db.goalKind or "favor"
-        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" then kind = "favor" end
+        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then kind = "favor" end
         self.favor:SetChecked(kind == "favor")
         self.rep:SetChecked(kind == "rep")
         self.profit:SetChecked(kind == "profit")
+        self.owned:SetChecked(kind == "owned")
         local rep = kind == "rep"
         local profit = kind == "profit"
+        local owned = kind == "owned"
         self.writs:SetShown(rep)
         self.receipts:SetShown(rep)
         self.balance:SetShown(rep)
-        self.aim:Show()
-        self.edit:Show()
+        if owned then
+            self.aim:Hide()
+            self.edit:Hide()
+        else
+            self.aim:Show()
+            self.edit:Show()
+        end
         if profit then
             self.aim:SetText("Budget:")
             self.edit:SetNumeric(false)
@@ -2759,6 +2767,10 @@ local function BuildSheet(parent)
         statusScanStarted = false
         statusAhOpen = false
         statusTail = ""
+        if ns.db.goalKind == "owned" then
+            BuyReadyWrits()
+            return
+        end
         if ns.db.goalKind == "profit" then
             local raw = (edit:GetText() or ""):match("^%s*(.-)%s*$") or ""
             if raw == "" then
@@ -3001,31 +3013,10 @@ local function BuildSheet(parent)
         RefreshBankButton()
     end
 
-    local function BuyReadyWrits()
+    function BuyReadyWrits()
         -- Owned unfinished writs only; each title once. Same CommitWrit outcomes as Build list
         -- so Real net (coin − writ − mats via PlanUnit / RealNetPriceOf) is computed.
-        local list = Blank("writs", 0)
-        local seen = {}
-        for _, order in ipairs(ns.WRITS or {}) do
-            local writID = ns.WritItemID(order)
-            if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
-                local owned = ns.CountItem(writID) or 0
-                if owned > 0 then
-                    seen[writID] = true
-                    local row = ns.ScoreWrit and ns.ScoreWrit(order)
-                    if row and row.writID then
-                        local writOrder = row.order
-                        local writLive = PlanUnit(row.writID)
-                        local matLive = writOrder and PlanUnit(writOrder.item)
-                        if not writLive or writLive <= 0 or not matLive or matLive <= 0 then
-                            CommitGapWrit(list, row)
-                        else
-                            CommitWrit(list, row)
-                        end
-                    end
-                end
-            end
-        end
+        local list = OwnedWritList()
         if #list.lines == 0 then
             Status("No unfinished writ items in your bags to buy materials for.")
             return
@@ -3064,7 +3055,6 @@ local function BuildSheet(parent)
         self:ClearFocus()
         Guard(function() panel:Make() end)
     end)
-    panel.readyWrits:SetScript("OnClick", function() Guard(BuyReadyWrits) end)
     buyButton:SetScript("OnClick", function()
         Guard(function()
             if ns.PriceBook() == "TSM" then
