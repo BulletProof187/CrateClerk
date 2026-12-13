@@ -6,6 +6,13 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.1.0"] = {
+        "More pleasant visuals in style of classic UI.",
+        "Turned the \"Buy items for owned writs\" button into the 4th mode in the Plan and Buy tab.",
+        "Plan and Buy adds the missing paper or materials for writs you already own part of.",
+        "Plan and Buy shows an estimated net profit when the auction house is closed.",
+        "Various bug fixes.",
+    },
     ["2.0.3"] = {
         "Corrected the writ rewards.",
         "Sealed writs show an expected value based on the average net reward of writs it produces.",
