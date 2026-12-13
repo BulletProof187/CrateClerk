@@ -1852,8 +1852,17 @@ function ns.BuildWindow()
     ns.UseQuestFont(frame.ready, 12)
     frame.ready:Hide()
     frame.status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    frame.status:SetPoint("BOTTOMLEFT", 16, 16)
     ns.UseQuestFont(frame.status, 11)
+    -- Version sits on the status line, left of the price text, clear of the footer buttons.
+    do
+        local text = "v" .. (ns.AddonVersion and ns.AddonVersion() or ns.ADDON_VERSION or "?")
+        frame.version = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        frame.version:SetPoint("BOTTOMLEFT", 16, 16)
+        frame.version:SetJustifyH("LEFT")
+        frame.version:SetText(text)
+        frame.version:SetTextColor(0.55, 0.55, 0.60)
+    end
+    frame.status:SetPoint("BOTTOMLEFT", frame.version, "BOTTOMRIGHT", 8, 0)
     frame.bankNote = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.bankNote:SetPoint("BOTTOM", frame, "BOTTOM", 0, 16)
     frame.bankNote:SetText("* - have in bank")
@@ -1911,20 +1920,6 @@ function ns.BuildWindow()
     frame.recommend:SetJustifyH("RIGHT")
     ns.UseQuestFont(frame.recommend, 10)
     frame.recommend:Hide()
-
-    -- Footer addon version (muted, bottom-right). Keep clear of footer buttons and the
-    -- native recommendation text (also bottom-right). Forever: prefer C_AddOns metadata,
-    -- fall back to ns.ADDON_VERSION (verified against TOC).
-    do
-        local text = "v" .. (ns.AddonVersion and ns.AddonVersion() or ns.ADDON_VERSION or "?")
-        frame.version = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        frame.version:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 18)
-        frame.version:SetJustifyH("RIGHT")
-        frame.version:SetText(text)
-        frame.version:SetTextColor(0.55, 0.55, 0.60)
-        -- Reduce height so it fits the gap above the footer buttons.
-        frame.version:SetScale(0.75)
-    end
 
     frame.tabs = {}
     frame.numTabs = 4
