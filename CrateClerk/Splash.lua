@@ -147,43 +147,242 @@ local function LayoutBody(panel)
     SyncScrollBar(panel)
 end
 
--- Side tabs are not the bottom-tab template. That art leaves the edge which meets
--- the parent open, so tucking it against this window always hid one side.
--- These are closed rectangles, fully left of the window, with a gap.
-local TAB_W = 76
-local TAB_H = 26
-local TAB_GAP_X = 6
+-- Stock bottom tabs (CharacterFrame, else PanelTab).
+-- The character sheets this client uses were measured pixel by pixel
+-- (128x64 active, 128x32 inactive; the template shows the top 35/64 of the
+-- active sheet). Row 0 of the active sheet is empty. Rows 1-3 are an opaque
+-- black band (luma about 2). The gold lip is row 30 (luma about 188), so it
+-- sits near the bottom of that 35px slice. The inactive sheet's top is black
+-- (row 0 luma 0) and its lip is row 24. This client's anchors put the active
+-- art at the button top, 35px tall (3px below a 32px button) and the inactive
+-- art 1px below the top, 32px tall. Neither hangs above the button. The panel
+-- fallback pieces are 42 and 36 tall from the button top, and their right
+-- edges end 8px and 7px past the button.
+-- The right cap is a real side edge. Keeping it 4px left of the window is
+-- what made that edge visible. The frame's top-left corner is 33px tall and
+-- only 6px left of the frame, so it does not cover a tab that starts 40px
+-- down and ends 4px left of the frame. The black top is the open edge of
+-- the sheet. A 3px copy of that sheet's own lip is drawn there, between the
+-- side caps, so the top is the same stroke as the bottom. The caps stay
+-- the template's.
+local TAB_W = 80
+local TAB_H = 32
 local TAB_TOP = 40
-local TAB_GAP = 6
-local TAB_EDGE = 2
+local TAB_CLEAR = 4
+local FALLBACK_RIGHT = 8
+local CHAR_DOWN = 3
+local PANEL_DOWN = 10
+local TITLE_REACH = 32
+local LIP_H = 3
+local LIP_INSET = 18
 
-local function ApplyTabFace(btn, mode)
-    if not btn or not btn.edgeTop then return end
-    local active = mode == "active"
-    local r, g, b = 0.55, 0.48, 0.32
-    if active then r, g, b = 1, 0.82, 0 end
-    btn.edgeTop:SetColorTexture(r, g, b, 1)
-    btn.edgeBottom:SetColorTexture(r, g, b, 1)
-    btn.edgeLeft:SetColorTexture(r, g, b, 1)
-    btn.edgeRight:SetColorTexture(r, g, b, 1)
-    local text = btn:GetFontString()
-    if text then
-        if active then
-            text:SetTextColor(1, 0.82, 0)
-        else
-            text:SetTextColor(0.95, 0.9, 0.78)
+local function TextureName(tex)
+    if type(tex) == "number" then return tostring(tex) end
+    if type(tex) ~= "string" then return "" end
+    return tex:lower():gsub("/", "\\")
+end
+
+-- Vertical window of the sheet's own lip, from the row scan above.
+local function LipCoords(tex)
+    local name = TextureName(tex)
+    if name == "136544" or name:find("ui-character-activetab", 1, true) then
+        return 29 / 64, 32 / 64
+    end
+    if name == "136564" or name:find("ui-character-inactivetab", 1, true) then
+        return 23 / 32, 26 / 32
+    end
+    return nil
+end
+
+local function ShownLipSource(btn)
+    local best, bestW
+    local regions = { btn:GetRegions() }
+    for i = 1, #regions do
+        local region = regions[i]
+        if region ~= btn.lip and region.IsShown and region:IsShown() and region.GetTexture and region.GetWidth then
+            local v0 = LipCoords(region:GetTexture())
+            local w = region:GetWidth() or 0
+            if v0 and w > (bestW or 0) then
+                best, bestW = region, w
+            end
         end
     end
+    return best
+end
+
+local function ApplyLip(btn)
+    local strip = btn.lip
+    if not strip then return end
+    local source = ShownLipSource(btn)
+    if not source then
+        strip:Hide()
+        return
+    end
+    local v0, v1 = LipCoords(source:GetTexture())
+    local u0, u1 = 0.15625, 0.84375
+    local ok, a, b, c, d, e = pcall(source.GetTexCoord, source)
+    if ok and a and e and e > a then
+        u0, u1 = a, e
+    elseif ok and a and b and not e and b > a then
+        u0, u1 = a, b
+    end
+    strip:SetTexture(source:GetTexture())
+    strip:SetTexCoord(u0, u1, v0, v1)
+    strip:Show()
+end
+
+local function ApplyTabFace(btn, mode)
+    if not btn then return end
+    if mode == "active" then
+        if PanelTemplates_SelectTab then pcall(PanelTemplates_SelectTab, btn) end
+    elseif PanelTemplates_DeselectTab then
+        pcall(PanelTemplates_DeselectTab, btn)
+    end
+    ApplyLip(btn)
 end
 
 local function StackSplashLayers(panel)
     local win = panel.face
     local tabs = panel.versionTabs
     if not (win and tabs) then return end
-    local base = (win:GetFrameLevel() or 1) + 2
+    -- One level for every tab, above the face. Raising the selected tab let
+    -- its lower art paint over the next tab's top.
+    local base = (win:GetFrameLevel() or 1) + 4
     for i = 1, #tabs do
         tabs[i]:SetFrameLevel(base)
     end
+end
+
+local function Unclip(frame)
+    if frame.SetClipsChildren then frame:SetClipsChildren(false) end
+    if not frame.GetChildren then return end
+    local kids = { frame:GetChildren() }
+    for i = 1, #kids do
+        Unclip(kids[i])
+    end
+end
+
+local function HoldSplashTabWidth(btn)
+    if btn._clerkHold then return end
+    btn._clerkHold = true
+    btn:HookScript("OnSizeChanged", function(self)
+        if self._clerkSizing then return end
+        local w = self:GetWidth()
+        if w and abs(w - TAB_W) < 0.5 then return end
+        self._clerkSizing = true
+        self:SetWidth(TAB_W)
+        self._clerkSizing = false
+    end)
+end
+
+-- Right, down, up, and left past the button. The lip strip is ours and is skipped.
+-- Hidden pieces have no edges until they show, so both states are read from
+-- whichever tabs are showing them.
+local function ArtOverhang(btn)
+    local btnTop = btn:GetTop()
+    local btnRight, btnBottom, btnLeft = btn:GetRight(), btn:GetBottom(), btn:GetLeft()
+    if not btnTop or not btnRight or not btnBottom then return nil end
+    local right, down, up, left = 0, 0, 0, 0
+    local function Take(region)
+        if not region or region == btn.lip or not region.GetTop then return end
+        local top, r, bottom, lft = region:GetTop(), region:GetRight(), region:GetBottom(), region:GetLeft()
+        if not top or not r or not bottom then return end
+        right = max(right, r - btnRight)
+        down = max(down, btnBottom - bottom)
+        up = max(up, top - btnTop)
+        if btnLeft and lft then left = max(left, btnLeft - lft) end
+    end
+    local regions = { btn:GetRegions() }
+    for i = 1, #regions do Take(regions[i]) end
+    if btn.GetChildren then
+        local kids = { btn:GetChildren() }
+        for i = 1, #kids do
+            local more = { kids[i]:GetRegions() }
+            for j = 1, #more do Take(more[j]) end
+        end
+    end
+    return right, down, up, left
+end
+
+-- How far a short piece of the face sticks below the top while also sticking
+-- out to the left. The full-height side border is ignored: shifting under
+-- that would drop the tabs off the window. 32px is this frame's corner.
+local function HeaderReach(panel)
+    local face = panel.face
+    if not face or not face:IsShown() or not face.GetTop then return TITLE_REACH end
+    local faceTop, faceLeft = face:GetTop(), face:GetLeft()
+    local faceH = face:GetHeight() or 0
+    if not faceTop or not faceLeft or faceH < 1 then return TITLE_REACH end
+    local reach = 0
+    local regions = { face:GetRegions() }
+    for i = 1, #regions do
+        local region = regions[i]
+        local top, bottom, left = region:GetTop(), region:GetBottom(), region:GetLeft()
+        if top and bottom and left and left < faceLeft - 0.5 then
+            local height = top - bottom
+            local depth = faceTop - bottom
+            if height > 0 and height < faceH * 0.45 and depth > reach then
+                reach = depth
+            end
+        end
+    end
+    if reach < 1 then return TITLE_REACH end
+    return reach
+end
+
+local function PieceFloors(btn)
+    if btn.LeftActive or btn.RightActive or btn.MiddleActive then
+        return FALLBACK_RIGHT, PANEL_DOWN
+    end
+    return FALLBACK_RIGHT, CHAR_DOWN
+end
+
+local function FitVersionTabs(panel)
+    local tabs = panel.versionTabs
+    if not tabs then return end
+    local right, down, up, left = 0, 0, 0, 0
+    local downFloor = CHAR_DOWN
+    for i = 1, #tabs do
+        local btn = tabs[i]
+        if btn:IsShown() then
+            local _, pieceDown = PieceFloors(btn)
+            downFloor = max(downFloor, pieceDown)
+            if panel:IsShown() then
+                local r, d, u, l = ArtOverhang(btn)
+                if r then
+                    right = max(right, r)
+                    down = max(down, d)
+                    up = max(up, u)
+                    left = max(left, l or 0)
+                end
+            end
+        end
+    end
+    right = max(right, FALLBACK_RIGHT)
+    down = max(down, downFloor)
+    local y0 = max(TAB_TOP, HeaderReach(panel) + TAB_CLEAR) + up
+    local step = TAB_H + down + up + TAB_CLEAR
+    local x = -(right + TAB_CLEAR)
+    for i = 1, #tabs do
+        local btn = tabs[i]
+        if btn:IsShown() then
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPRIGHT", panel, "TOPLEFT", x, -(y0 + (i - 1) * step))
+            if btn.lip then
+                btn.lip:ClearAllPoints()
+                btn.lip:SetPoint("TOPLEFT", btn, "TOPLEFT", LIP_INSET, up)
+                btn.lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -LIP_INSET, up)
+                btn.lip:SetHeight(LIP_H)
+            end
+        end
+    end
+    if panel.SetClampRectInsets then
+        panel:SetClampRectInsets(-(TAB_W + right + left + 2), 0, -(up + 2), -(down + 2))
+    end
+    if panel.SetClipsChildren then panel:SetClipsChildren(false) end
+    local face = panel.face
+    if face and face.SetClipsChildren then face:SetClipsChildren(false) end
+    StackSplashLayers(panel)
 end
 
 local function ShowVersion(panel, key)
@@ -214,53 +413,40 @@ local function ShowVersion(panel, key)
             ApplyTabFace(btn, mode)
         end
     end
-    StackSplashLayers(panel)
+    FitVersionTabs(panel)
     if panel.scroll then
         panel.scroll:SetVerticalScroll(0)
         if panel.scrollBar then panel.scrollBar:SetValue(0) end
     end
     LayoutBody(panel)
     C_Timer.After(0, function()
-        if panel:IsShown() then LayoutBody(panel) end
+        if panel:IsShown() then
+            FitVersionTabs(panel)
+            LayoutBody(panel)
+        end
     end)
 end
 
 local function CreateVersionTab(panel, index)
-    local btn = CreateFrame("Button", "CrateClerkSplashTab" .. index, panel)
+    local name = "CrateClerkSplashTab" .. index
+    local ok, btn = pcall(CreateFrame, "Button", name, panel, "CharacterFrameTabButtonTemplate")
+    if not ok or not btn then
+        btn = CreateFrame("Button", name, panel, "PanelTabButtonTemplate")
+    end
     btn:SetID(index)
     btn:SetSize(TAB_W, TAB_H)
     btn:RegisterForClicks("LeftButtonUp")
-    local fill = btn:CreateTexture(nil, "BACKGROUND")
-    fill:SetPoint("TOPLEFT", TAB_EDGE, -TAB_EDGE)
-    fill:SetPoint("BOTTOMRIGHT", -TAB_EDGE, TAB_EDGE)
-    fill:SetColorTexture(0.07, 0.06, 0.05, 0.94)
-    local function Edge()
-        local tex = btn:CreateTexture(nil, "BORDER")
-        tex:SetColorTexture(1, 0.82, 0, 1)
-        return tex
-    end
-    local top, bottom, left, right = Edge(), Edge(), Edge(), Edge()
-    top:SetPoint("TOPLEFT", 0, 0)
-    top:SetPoint("TOPRIGHT", 0, 0)
-    top:SetHeight(TAB_EDGE)
-    bottom:SetPoint("BOTTOMLEFT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", 0, 0)
-    bottom:SetHeight(TAB_EDGE)
-    left:SetPoint("TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", 0, 0)
-    left:SetWidth(TAB_EDGE)
-    right:SetPoint("TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", 0, 0)
-    right:SetWidth(TAB_EDGE)
-    btn.edgeTop, btn.edgeBottom, btn.edgeLeft, btn.edgeRight = top, bottom, left, right
-    local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    text:SetPoint("CENTER", 0, 0)
-    if ns.UseQuestFont then ns.UseQuestFont(text, 12) end
-    btn:SetFontString(text)
+    Unclip(btn)
+    HoldSplashTabWidth(btn)
+    local lip = btn:CreateTexture(nil, "ARTWORK")
+    lip:SetPoint("TOPLEFT", btn, "TOPLEFT", LIP_INSET, 0)
+    lip:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -LIP_INSET, 0)
+    lip:SetHeight(LIP_H)
+    lip:Hide()
+    btn.lip = lip
     btn:SetScript("OnClick", function(self)
         ShowVersion(panel, self.version)
     end)
-    ApplyTabFace(btn, "idle")
     return btn
 end
 
@@ -277,24 +463,15 @@ local function LayoutVersionTabs(panel)
         local key = versions[i]
         btn.version = key
         btn:SetText(key)
-        btn:SetSize(TAB_W, TAB_H)
-        btn:ClearAllPoints()
-        local y = -(TAB_TOP + (i - 1) * (TAB_H + TAB_GAP))
-        -- Fully outside the window. The gap keeps every edge off the frame border.
-        btn:SetPoint("TOPRIGHT", panel, "TOPLEFT", -TAB_GAP_X, y)
+        btn:SetWidth(TAB_W)
         btn:Show()
-        local mode = (btn.version == panel.activeVersion) and "active" or "idle"
-        ApplyTabFace(btn, mode)
     end
     for i = #versions + 1, #buttons do
         buttons[i]:Hide()
     end
     panel.versionTabs = buttons
-    if panel.SetClampRectInsets then
-        panel:SetClampRectInsets(-(TAB_W + TAB_GAP_X), 0, 0, 0)
-    end
     if panel.SetClipsChildren then panel:SetClipsChildren(false) end
-    StackSplashLayers(panel)
+    FitVersionTabs(panel)
 end
 
 local function ShowVisibleVersion(panel, preferKey)
@@ -489,7 +666,7 @@ local function EnsureSplash()
         C_Timer.After(0, function()
             if frame and frame:IsShown() then
                 if frame.fitPatchHit then frame.fitPatchHit() end
-                StackSplashLayers(frame)
+                FitVersionTabs(frame)
                 LayoutBody(frame)
             end
         end)
