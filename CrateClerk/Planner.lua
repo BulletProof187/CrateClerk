@@ -1694,6 +1694,65 @@ local function SettleBudgetPlan()
     if sheet then sheet:Refresh() end
 end
 
+local function WritOutcomePresent(list, writID)
+    for _, outcome in ipairs(list.outcomes or {}) do
+        if outcome.kind == "writ" then
+            for _, part in ipairs(outcome.parts or {}) do
+                if part.id == writID then return true end
+            end
+        end
+    end
+end
+
+-- After the scan loops: a list item that belongs to an incomplete writ, or an
+-- incomplete writ paper the player already has, must bring its other side along.
+local function AddMissingCounterparts(list)
+    if not (list and list.byID and ns.WRITS) then return false end
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
+    local added = false
+    for _, order in ipairs(ns.WRITS) do
+        local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+        if writID and order.item and not ns.WritDone(order, byWrit)
+            and not (ns.IsSkipped and ns.IsSkipped("writs", writID)) then
+            local hasPaper = list.byID[writID] ~= nil
+            local hasMat = list.byID[order.item] ~= nil
+            local owned = ns.OwnsIncompleteWrit and ns.OwnsIncompleteWrit(order, byWrit)
+            if (hasPaper or hasMat or owned) and not WritOutcomePresent(list, writID) then
+                local row = ns.ScoreWrit and ns.ScoreWrit(order)
+                if row and row.writID and not row.skipped then
+                    local missing = false
+                    if not hasPaper then
+                        AddLine(list, writID, 1, order.title, "writ", row.writ or PlanUnit(writID))
+                        missing = true
+                    end
+                    if not hasMat then
+                        AddLine(list, order.item, order.count, order.label, "writ delivery", row.unit or PlanUnit(order.item))
+                        missing = true
+                    end
+                    if missing then
+                        local writLine = list.byID[writID]
+                        if writLine then
+                            writLine.outcomes = writLine.outcomes or {}
+                            writLine.outcomes[#writLine.outcomes + 1] = AddOutcome(list, {
+                                kind = "writ",
+                                coin = row.coin or 0,
+                                parts = {
+                                    { id = writID, count = 1 },
+                                    { id = order.item, count = order.count },
+                                },
+                            })
+                        end
+                        list.writs = (list.writs or 0) + 1
+                        list.repTotal = (list.repTotal or 0) + (row.rep or 0)
+                        added = true
+                    end
+                end
+            end
+        end
+    end
+    return added
+end
+
 local function FinishSurvey()
     survey.on = false
     if not plan then return end
@@ -1761,6 +1820,12 @@ local function FinishSurvey()
     end
     plan.scanned = ((survey.seen or 0) > 0) or HasAnyLadder()
     ApplyLive(plan)
+    -- Loops are finished. Pair incomplete and owned writs, then score the list again.
+    if AddMissingCounterparts(plan) then
+        ns.FinishPlan(plan)
+        plan.scanned = true
+        ApplyLive(plan)
+    end
     local live, missing = 0, {}
     for _, line in ipairs(plan.lines) do
         if line.buy > 0 then
