@@ -372,7 +372,7 @@ function ns.StartNativeScan()
         return
     end
     if not ns.AuctionHouseOpen() then
-        ns.Say("|cffff4040Open the auction house to scan prices.|r")
+        ns.Say("|cffff4040Open the AH to scan prices.|r")
         return
     end
     if ns.PriceBook() ~= "Native" then

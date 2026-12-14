@@ -810,7 +810,7 @@ local function AddFavor(list, favorNeeded)
         end
     end
     if left > 0 then
-        list.warnings[#list.warnings + 1] = format("The auction house is %d Favor short.", left)
+        list.warnings[#list.warnings + 1] = format("The AH is %d Favor short.", left)
         return false
     end
     return true
@@ -2004,7 +2004,7 @@ SurveyStep = function()
         -- Exact line for the extra budget scans. No header above it.
         Status("Attempting to reach the budget:...")
     else
-        PaintStatus(format("Checking the auction house %d/%d: %s...", survey.seen, survey.total, line.name))
+        PaintStatus(format("Checking the AH %d/%d: %s...", survey.seen, survey.total, line.name))
     end
     if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
         survey.waiting = true
@@ -2358,7 +2358,7 @@ local function BuildSheet(parent)
     build:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Build list", 1, 0.82, 0)
-        GameTooltip:AddLine("Build a Favor, reputation, Profit, or Owned writs shopping list, then refresh live AH prices when the auction house is open.", 1, 1, 1, true)
+        GameTooltip:AddLine("Build a Favor, reputation, Profit, or Owned writs shopping list, then refresh live AH prices when the AH is open.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     build:SetScript("OnLeave", function()
@@ -3211,10 +3211,10 @@ watch:SetScript("OnEvent", function(_, event, ...)
         if buy.phase == "buying" and buy.auctionID then Bought() end
     elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
         if buy.phase == "buying" then
-            Failed("|cffff4040The auction house refused that. Click to try again.|r")
+            Failed("|cffff4040The AH refused that. Click to try again.|r")
         elseif buy.phase ~= "idle" then
             ResetBuy()
-            Status("|cffff4040The auction house refused that. Click to try again.|r")
+            Status("|cffff4040The AH refused that. Click to try again.|r")
             if RefreshBuy then RefreshBuy() end
         end
     elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
@@ -3237,7 +3237,7 @@ watch:SetScript("OnEvent", function(_, event, ...)
                     -- The open-AH line comes off; "AH scan started." takes that top line.
                     statusScanStarted = true
                     statusAhOpen = false
-                    PaintStatus("Checking the auction house for the current list...")
+                    PaintStatus("Checking the AH for the current list...")
                     StartSurvey()
                 end
             end

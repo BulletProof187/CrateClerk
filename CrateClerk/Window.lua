@@ -1432,7 +1432,7 @@ function ns.Refresh()
         blocked = "Please open the AH and make the first scan. The item prices will be scanned and saved for later reference. However, either TradeSkillMaster or Auctionator addon is recommended."
     elseif not priced then
         if book == "TSM" then
-            blocked = "TSM is loaded and has no prices yet. Sync the desktop app, or scan the auction house. Disable TSM to use CrateClerk's AH scan."
+            blocked = "TSM is loaded and has no prices yet. Sync the desktop app, or scan the AH. Disable TSM to use CrateClerk's AH scan."
         elseif book == "Auctionator" then
             blocked = "Auctionator has no prices yet. Run a full auction scan. Disable Auctionator to use CrateClerk's AH scan."
         end

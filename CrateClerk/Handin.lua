@@ -291,7 +291,7 @@ local function ButtonTip(self)
         GameTooltip:AddLine(format("Fills %s with %dx %s.", fill.crate.fullName or fill.crate.name,
             fill.bundle.count, fill.bundle.label), 1, 0.82, 0, true)
         GameTooltip:AddDoubleLine("Per favor", ns.Coins(fill.each), 0.8, 0.8, 0.8, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Auction house price", ns.Coins(fill.market), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("AH price", ns.Coins(fill.market), 0.8, 0.8, 0.8, 1, 1, 1)
         if fill.warn then
             GameTooltip:AddLine(format("That is %.1fx the cheapest Favor. The first click only warns you. Click again within %d seconds to fill it.",
                 fill.ratio, WARN_FOR), 1, 0.5, 0, true)

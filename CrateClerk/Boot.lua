@@ -479,7 +479,7 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         end)
         C_Timer.After(5, function()
             if ns.PriceBook() == "Native" and not ns.HasNativePrices() then
-                ns.Say("|cffff8a80No saved AH prices yet. Open the auction house and run AH scan, or enable TSM / Auctionator.|r")
+                ns.Say("|cffff8a80No saved AH prices yet. Open the AH and run AH scan, or enable TSM / Auctionator.|r")
             end
             ns.CheckWritsToday(false)
             -- Background writ questID learning (no user slash). Crate questIDs learn in Handin.

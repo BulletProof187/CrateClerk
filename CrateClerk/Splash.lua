@@ -10,7 +10,7 @@ ns.SPLASH_NOTES = {
         "More pleasant visuals in style of classic UI.",
         "Turned the \"Buy items for owned writs\" button into the 4th mode in the Plan and Buy tab.",
         "Plan and Buy adds the missing paper or materials for writs you already own part of.",
-        "Plan and Buy shows an estimated net profit when the auction house is closed.",
+        "Plan and Buy shows an estimated net profit when the AH is closed.",
         "Various bug fixes.",
     },
     ["2.0.3"] = {
