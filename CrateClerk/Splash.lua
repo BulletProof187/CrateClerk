@@ -389,13 +389,11 @@ local function EnsureSplash()
     frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
     frame.heading:SetPoint("TOPRIGHT", face, "TOPRIGHT", -18, -36)
     frame.heading:SetJustifyH("LEFT")
-    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
     local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOMRIGHT", -16, 14)
     close:SetText("Close")
-    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
     close:SetScript("OnClick", function()
         if frame.hideBox:GetChecked() and ns.db then
             ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)

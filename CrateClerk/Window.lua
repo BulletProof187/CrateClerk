@@ -550,7 +550,7 @@ local function CreateOptions()
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         font:SetPoint("TOPLEFT", 14, y)
         font:SetText(text)
-        ns.UseQuestFont(font, 13)
+        font:SetTextColor(1, 0.82, 0)
         local rowH = 18
         if hint then
             local grey = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

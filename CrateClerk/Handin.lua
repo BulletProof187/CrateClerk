@@ -309,7 +309,7 @@ end
 local function EnsureButton()
     if button or InCombatLockdown() then return button end
     local use = CreateFrame("Button", "CrateClerkUse", UIParent, "SecureActionButtonTemplate, UIPanelButtonTemplate")
-    use:SetSize(124, 20)
+    use:SetSize(124, 22)
     use:RegisterForClicks("AnyUp", "AnyDown")
     if use.SetMotionScriptsWhileDisabled then use:SetMotionScriptsWhileDisabled(true) end
     use:SetScript("OnEnter", ButtonTip)
@@ -343,8 +343,6 @@ local function EnsureButton()
         if InCombatLockdown() then return end
         self:SetAttribute("type", "item")
     end)
-    local label = use.GetFontString and use:GetFontString()
-    ns.UseButtonFont(label, 11)
     use:Hide()
     button = use
     ns.useButton = use
