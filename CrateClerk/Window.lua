@@ -1409,19 +1409,26 @@ function ns.Refresh()
 
     local rows, priced
     local favorEach
-    if onWrits then
-        rows, priced = ns.WritRows()
-    elseif onReceipts then
-        rows, priced, favorEach = ns.ReceiptRows()
-    else
-        rows = ns.CrateRows()
-        priced = false
-        for _, row in ipairs(rows) do
-            if row.empty or row.best then
-                priced = true
-                break
+    local rowsOk, rowsErr = pcall(function()
+        if onWrits then
+            rows, priced = ns.WritRows()
+        elseif onReceipts then
+            rows, priced, favorEach = ns.ReceiptRows()
+        else
+            rows = ns.CrateRows()
+            priced = false
+            for _, row in ipairs(rows) do
+                if row.empty or row.best then
+                    priced = true
+                    break
+                end
             end
         end
+    end)
+    if not rowsOk then
+        rows = {}
+        priced = false
+        if ns.Say then ns.Say("|cffff4040Sheet rows error:|r " .. tostring(rowsErr)) end
     end
     if book == "Native" then
         priced = ns.HasNativePrices()
@@ -1438,6 +1445,9 @@ function ns.Refresh()
         end
     elseif onWrits and #rows == 0 then
         blocked = "No writs have an auction price yet. Untick Auction-listed writs only in Options."
+    end
+    if ns.db.debug and ns.Say then
+        ns.Say(string.format("Refresh %s: %d row(s)%s", page, #rows, blocked and " (blocked)" or ""))
     end
     ShowWarning(blocked)
     if frame.centerScan then

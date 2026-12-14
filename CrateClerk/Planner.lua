@@ -2761,18 +2761,16 @@ local function BuildSheet(parent)
         local panelH = self:GetHeight() or 0
         local minRows = 3
         local minBottom = bandTop + 4
-        local listH = panelH - listTop - minBottom
-        if listH < PLAN_ROW_H then listH = PLAN_ROW_H * minRows end
-        local bottom = max(40, panelH - listTop - listH)
-        if panelH > listTop + PLAN_ROW_H then
+        if listHold and panelH > listTop + PLAN_ROW_H then
             local maxRows = floor((panelH - listTop - 4) / PLAN_ROW_H)
             if maxRows < 1 then maxRows = 1 end
-            local rowsForText = floor(listH / PLAN_ROW_H)
+            local rowsForText = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
             if rowsForText < minRows then rowsForText = minRows end
             if rowsForText > maxRows then rowsForText = maxRows end
-            bottom = panelH - listTop - rowsForText * PLAN_ROW_H
+            local bottom = panelH - listTop - rowsForText * PLAN_ROW_H
+            if bottom < 40 then bottom = 40 end
+            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
         end
-        listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
@@ -3090,6 +3088,11 @@ local function BuildSheet(parent)
         if self.listScroll and self.listScroll.SyncBar then self.listScroll:SyncBar() end
         RefreshBuy()
         self:LayoutStatus()
+        if ns.db.debug and ns.Say then
+            local scroll = self.listScroll
+            local h = scroll and scroll:GetHeight() or 0
+            ns.Say(string.format("Plan refresh: %d line(s), scroll height %.0f", #lines, h))
+        end
     end
 
     function RefreshBuy()

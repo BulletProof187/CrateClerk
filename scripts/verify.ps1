@@ -102,6 +102,18 @@ foreach ($feature in @(
     if ($lua -notmatch [regex]::Escape($feature)) { Fail "Feature marker missing: $feature" } else { Ok "Feature marker: $feature" }
 }
 
+$corePath = Join-Path $addon "Core.lua"
+$coreRaw = Get-Content -Raw $corePath
+$slotMatch = [regex]::Match($coreRaw, '(?m)^local function SlotItem\(')
+$walkMatch = [regex]::Match($coreRaw, '(?m)^local function CountInContainers\(')
+if (-not $slotMatch.Success -or -not $walkMatch.Success) {
+    Fail "Core.lua missing SlotItem or CountInContainers"
+} elseif ($walkMatch.Index -lt $slotMatch.Index) {
+    Fail "Core.lua CountInContainers is declared before SlotItem (breaks container walk at load)"
+} else {
+    Ok "Core.lua SlotItem before CountInContainers"
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "`n$($failures.Count) check(s) failed." -ForegroundColor Red
     exit 1

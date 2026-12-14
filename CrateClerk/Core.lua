@@ -145,6 +145,38 @@ function ns.SlottedContainerItemCounts()
     return counts
 end
 
+local function SlotItem(bag, slot)
+    if C_Container and C_Container.GetContainerItemID then
+        local ok, itemID = pcall(C_Container.GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID end
+    end
+    if GetContainerItemID then
+        local ok, itemID = pcall(GetContainerItemID, bag, slot)
+        if ok and itemID then return itemID end
+    end
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and info and info.itemID then return info.itemID end
+    end
+    if GetContainerItemInfo then
+        local ok, texture, count, locked, quality, readable, lootable, link, isFiltered, hasNoValue, itemID =
+            pcall(GetContainerItemInfo, bag, slot)
+        if ok and itemID then return itemID end
+    end
+end
+
+local function SlotStack(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and info then return info.stackCount or 1 end
+    end
+    if GetContainerItemInfo then
+        local ok, texture, count = pcall(GetContainerItemInfo, bag, slot)
+        if ok and count then return count end
+    end
+    return 1
+end
+
 local function CountInContainers(bagList, itemID)
     itemID = tonumber(itemID)
     if not itemID or not bagList then return 0 end
@@ -157,38 +189,6 @@ local function CountInContainers(bagList, itemID)
         end
     end
     return total
-end
-
-local function SlotItem(bag, slot)
-    if GetContainerItemID then
-        local ok, itemID = pcall(GetContainerItemID, bag, slot)
-        if ok and itemID then return itemID end
-    end
-    if C_Container and C_Container.GetContainerItemID then
-        local ok, itemID = pcall(C_Container.GetContainerItemID, bag, slot)
-        if ok and itemID then return itemID end
-    end
-    if GetContainerItemInfo then
-        local ok, texture, count, locked, quality, readable, lootable, link, isFiltered, hasNoValue, itemID =
-            pcall(GetContainerItemInfo, bag, slot)
-        if ok and itemID then return itemID end
-    end
-    if C_Container and C_Container.GetContainerItemInfo then
-        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-        if ok and info and info.itemID then return info.itemID end
-    end
-end
-
-local function SlotStack(bag, slot)
-    if GetContainerItemInfo then
-        local ok, texture, count = pcall(GetContainerItemInfo, bag, slot)
-        if ok and count then return count end
-    end
-    if C_Container and C_Container.GetContainerItemInfo then
-        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-        if ok and info then return info.stackCount or 1 end
-    end
-    return 1
 end
 
 function ns.Say(text)
@@ -565,7 +565,11 @@ function ns.ItemLabel(itemID, fallback)
 end
 
 function ns.CountItem(itemID)
-    return CountInContainers(ns.PlayerBagList(), itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return 0 end
+    local ok, walked = pcall(CountInContainers, ns.PlayerBagList(), itemID)
+    if ok and type(walked) == "number" then return walked end
+    return ItemCount(itemID)
 end
 
 function ns.FavorOnHand()
