@@ -2302,41 +2302,12 @@ local function BuildSheet(parent)
         end
     end
     local function ApplyGoalKind(kind)
-        if kind == "favor" then
-            if not syncing then SaveShownAim() end
-            ns.db.goalKind = "favor"
-        elseif kind == "rep" then
-            if not syncing then SaveShownAim() end
-            ns.db.goalKind = "rep"
-        elseif kind == "profit" then
-            if not syncing then SaveShownAim() end
-            ns.db.goalKind = "profit"
-        elseif kind == "owned" then
-            if not syncing then SaveShownAim() end
-            ns.db.goalKind = "owned"
-        end
+        if syncing then return end
+        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then return end
+        SaveShownAim()
+        ns.db.goalKind = kind
         panel:Sync()
     end
-    panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
-        if on then ApplyGoalKind("favor") end
-    end)
-    panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
-        if on then ApplyGoalKind("rep") end
-    end)
-    panel.profit = MakeRadio(panel, "Profit", 0, 0, function(on)
-        if on then ApplyGoalKind("profit") end
-    end)
-    panel.owned = MakeRadio(panel, "Owned writs", 0, 0, function(on)
-        if on then ApplyGoalKind("owned") end
-    end)
-    panel.favor:Hide()
-    panel.favor.label:Hide()
-    panel.rep:Hide()
-    panel.rep.label:Hide()
-    panel.profit:Hide()
-    panel.profit.label:Hide()
-    panel.owned:Hide()
-    panel.owned.label:Hide()
 
     local segBar
     do
@@ -2346,7 +2317,8 @@ local function BuildSheet(parent)
     segBar:SetPoint("TOPLEFT", 16, PLAN_SEG_Y)
     segBar:SetPoint("TOPRIGHT", -16, PLAN_SEG_Y)
     segBar:SetHeight(SEG_H)
-    if segBar.SetBackdrop then
+    pcall(function()
+        if not segBar.SetBackdrop then return end
         segBar:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8x8",
             edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -2357,7 +2329,7 @@ local function BuildSheet(parent)
         })
         segBar:SetBackdropColor(0.10, 0.09, 0.07, 1)
         segBar:SetBackdropBorderColor(1, 0.82, 0, 1)
-    end
+    end)
     panel.segBar = segBar
     local segModes = {
         { kind = "favor", label = "Favor" },
@@ -2789,15 +2761,18 @@ local function BuildSheet(parent)
         local panelH = self:GetHeight() or 0
         local minRows = 3
         local minBottom = bandTop + 4
+        local listH = panelH - listTop - minBottom
+        if listH < PLAN_ROW_H then listH = PLAN_ROW_H * minRows end
+        local bottom = max(40, panelH - listTop - listH)
         if panelH > listTop + PLAN_ROW_H then
             local maxRows = floor((panelH - listTop - 4) / PLAN_ROW_H)
             if maxRows < 1 then maxRows = 1 end
-            local rowsForText = floor((panelH - listTop - minBottom) / PLAN_ROW_H)
+            local rowsForText = floor(listH / PLAN_ROW_H)
             if rowsForText < minRows then rowsForText = minRows end
             if rowsForText > maxRows then rowsForText = maxRows end
-            local bottom = panelH - listTop - rowsForText * PLAN_ROW_H
-            listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
+            bottom = panelH - listTop - rowsForText * PLAN_ROW_H
         end
+        listHold:SetPoint("BOTTOMRIGHT", -14, bottom)
     end
     panel:HookScript("OnSizeChanged", function(self) self:LayoutStatus() end)
 
@@ -2817,14 +2792,12 @@ local function BuildSheet(parent)
     function panel:Sync()
         if syncing then return end
         syncing = true
+        local ok, err = pcall(function()
         local db = ns.db
+        if not db then return end
         local book = ns.PriceBook()
         local kind = db.goalKind or "favor"
         if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then kind = "favor" end
-        self.favor:SetChecked(kind == "favor")
-        self.rep:SetChecked(kind == "rep")
-        self.profit:SetChecked(kind == "profit")
-        self.owned:SetChecked(kind == "owned")
         local rep = kind == "rep"
         local profit = kind == "profit"
         local owned = kind == "owned"
@@ -2870,6 +2843,8 @@ local function BuildSheet(parent)
             buyButton:SetText("Proceed")
         end
         RefreshBuy()
+        end)
+        if not ok and ns.Say then ns.Say("|cffff4040Plan sync error:|r " .. tostring(err)) end
         syncing = false
     end
 
