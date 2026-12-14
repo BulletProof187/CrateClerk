@@ -95,6 +95,70 @@ function ns.PlayerBagList()
     return list
 end
 
+-- Bank main + equipped bank bags (+ reagent bank container when defined).
+function ns.BankBagList()
+    local list = {}
+    list[#list + 1] = BANK_CONTAINER or -1
+    local reagents = ReagentBagCount()
+    local first = (NUM_BAG_SLOTS or 4) + reagents + 1
+    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
+        first = Enum.BagIndex.BankBag_1
+    end
+    local last = first + (NUM_BANKBAGSLOTS or 7) - 1
+    for bag = first, last do list[#list + 1] = bag end
+    if REAGENTBANK_CONTAINER then list[#list + 1] = REAGENTBANK_CONTAINER end
+    return list
+end
+
+local function BagInventorySlot(bagIndex)
+    if C_Container and C_Container.ContainerIDToInventoryID then
+        local ok, inv = pcall(C_Container.ContainerIDToInventoryID, bagIndex)
+        if ok and inv then return inv end
+    end
+    if ContainerIDToInventoryID then
+        local ok, inv = pcall(ContainerIDToInventoryID, bagIndex)
+        if ok and inv then return inv end
+    end
+end
+
+-- Bag items equipped in player/bank container slots (not stacks inside those containers).
+function ns.SlottedContainerItemCounts()
+    local counts = {}
+    local function note(bagIndex)
+        local inv = BagInventorySlot(bagIndex)
+        if not inv then return end
+        local id = GetInventoryItemID and GetInventoryItemID("player", inv)
+        if id then counts[id] = (counts[id] or 0) + 1 end
+    end
+    for bag = 1, NUM_BAG_SLOTS or 4 do note(bag) end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil then
+        note(Enum.BagIndex.ReagentBag)
+    else
+        local probe = (NUM_BAG_SLOTS or 4) + ReagentBagCount()
+        if probe > (NUM_BAG_SLOTS or 4) then note(probe) end
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
+        local first = Enum.BagIndex.BankBag_1
+        local n = NUM_BANKBAGSLOTS or 7
+        for bag = first, first + n - 1 do note(bag) end
+    end
+    return counts
+end
+
+local function CountInContainers(bagList, itemID)
+    itemID = tonumber(itemID)
+    if not itemID or not bagList then return 0 end
+    local total = 0
+    for _, bag in ipairs(bagList) do
+        for slot = 1, SlotCount(bag) do
+            if SlotItem(bag, slot) == itemID then
+                total = total + SlotStack(bag, slot)
+            end
+        end
+    end
+    return total
+end
+
 local function SlotItem(bag, slot)
     if GetContainerItemID then
         local ok, itemID = pcall(GetContainerItemID, bag, slot)
@@ -477,21 +541,19 @@ function ns.ScannedPriceOf(itemID)
     return ns.RealNetPriceOf(itemID)
 end
 
--- Bags always. Bank when withBank and the client can count bank items (bank closed is fine).
+-- Count item stacks inside container slots only (excludes bag items equipped in bag slots).
+-- Bank containers are readable with the bank UI closed on Forever (CrateClerk-confirmed).
 function ns.CountStock(itemID, withBank)
     if not itemID then return 0, 0, 0 end
-    local bags = ItemCount(itemID)
+    local bags = CountInContainers(ns.PlayerBagList(), itemID)
     if not withBank then return bags, 0, 0 end
-    local all = bags
-    if GetItemCount then
-        all = GetItemCount(itemID, true) or bags
-    elseif C_Item and C_Item.GetItemCount then
-        all = C_Item.GetItemCount(itemID, true) or bags
-    else
-        return bags, 0, 0
-    end
-    local bank = math.max(0, all - bags)
+    local bank = CountInContainers(ns.BankBagList(), itemID)
     return bags, bank, 0
+end
+
+function ns.CountOwned(itemID)
+    local bags, bank = ns.CountStock(itemID, true)
+    return (bags or 0) + (bank or 0)
 end
 
 function ns.ItemLabel(itemID, fallback)
@@ -503,7 +565,7 @@ function ns.ItemLabel(itemID, fallback)
 end
 
 function ns.CountItem(itemID)
-    return ItemCount(itemID)
+    return CountInContainers(ns.PlayerBagList(), itemID)
 end
 
 function ns.FavorOnHand()
@@ -634,7 +696,7 @@ function ns.ScoreCrate(crate)
     row.favor, row.coin = favor, coin
     row.level = ns.RANK[crate.tier].level
     row.rankOrder = ns.RANK[crate.tier].order
-    row.bags = ItemCount(crate.id)
+    row.bags = ns.CountItem(crate.id)
     row.empty = ns.PriceOf(crate.id)
     row.nameKey = (crate.name or ""):lower()
     for _, bundle in ipairs(crate.bundles) do
@@ -747,8 +809,8 @@ function ns.ScoreWrit(order)
     row.materials = row.unit and row.unit * order.count
     -- Pouch copper comes only from ns.WritCoin (ns.WRIT_COIN). Plan and tips use row.coin.
     row.coin = ns.WritCoin(order.rank)
-    row.writs = row.writID and ItemCount(row.writID) or 0
-    row.items = ItemCount(order.item)
+    row.writs = row.writID and ns.CountItem(row.writID) or 0
+    row.items = ns.CountItem(order.item)
     row.nameKey = (order.label or ""):lower()
     row.trade = (order.trade or ""):lower()
     row.rankOrder = ns.WRIT_RANK[order.rank]
@@ -959,7 +1021,7 @@ function ns.ScoreReceipt(crate, favorEach, favorFrom)
     row.receipt = favorEach and favorEach * ns.RECEIPT_FAVOR
     if crate then
         row.rankOrder = ns.RANK[crate.tier].order
-        row.bags = ItemCount(crate.id)
+        row.bags = ns.CountItem(crate.id)
         row.empty = ns.PriceOf(crate.id)
         row.nameKey = (crate.name or ""):lower()
     end

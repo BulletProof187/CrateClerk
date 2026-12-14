@@ -168,7 +168,8 @@ local function Help()
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
     ns.Say("/clerk diplomat - probe Legacy Diplomat talent (rank/5)")
-        ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
+    ns.Say("/clerk slotted [itemID] - compare GetItemCount vs container walk (slotted bags)")
+    ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
 end
 
 -- Probe kept: live C_Traits rank vs Options field (ns.DiplomatRank).
@@ -324,6 +325,33 @@ SlashCmdList.CRATECLERK = function(message)
         end
     elseif command == "diplomat" then
         ProbeDiplomat()
+    elseif command == "slotted" then
+        local id = tonumber((rest:match("^(%d+)") or ""))
+        if ns.SlottedContainerItemCounts then
+            ns.Say("Equipped container items (bag slots):")
+            local any
+            for itemID, count in pairs(ns.SlottedContainerItemCounts()) do
+                any = true
+                local name = ns.ItemLabel(itemID) or ("item:" .. itemID)
+                ns.Say(string.format("  %s x%d (id %d)", name, count, itemID))
+            end
+            if not any then ns.Say("  (none)") end
+        end
+        if not id then
+            ns.Say("Optional: /clerk slotted <itemID> compares GetItemCount vs CrateClerk walk.")
+            return
+        end
+        local legacy = 0
+        if GetItemCount then legacy = GetItemCount(id, true) or 0 end
+        local bags, bank = ns.CountStock(id, true)
+        ns.Say(string.format(
+            "Item %d: GetItemCount(_, true)=%d | walk bags=%d bank=%d total=%d",
+            id, legacy, bags or 0, bank or 0, (bags or 0) + (bank or 0)
+        ))
+        local slot = ns.SlottedContainerItemCounts and ns.SlottedContainerItemCounts()[id]
+        if slot then
+            ns.Say(string.format("That id is slotted as a container x%d (excluded from walk).", slot))
+        end
     else
         Help()
     end

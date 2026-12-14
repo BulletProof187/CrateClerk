@@ -222,20 +222,8 @@ local function StacksToBuy(list)
 end
 
 local function BankBagList()
-    local list = { BANK_CONTAINER or -1 }
-    -- Bank bag indices sit after player bags + reagent bag. Starting at NUM_BAG_SLOTS+1
-    -- would collide with the reagent bag (often index 5) on Forever/mainline.
-    local reagents = (type(NUM_REAGENTBAG_SLOTS) == "number" and NUM_REAGENTBAG_SLOTS > 0 and NUM_REAGENTBAG_SLOTS)
-        or ((Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil) and 1)
-        or 0
-    local first = (NUM_BAG_SLOTS or 4) + reagents + 1
-    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
-        first = Enum.BagIndex.BankBag_1
-    end
-    local last = first + (NUM_BANKBAGSLOTS or 7) - 1
-    for bag = first, last do list[#list + 1] = bag end
-    if REAGENTBANK_CONTAINER then list[#list + 1] = REAGENTBANK_CONTAINER end
-    return list
+    if ns.BankBagList then return ns.BankBagList() end
+    return { BANK_CONTAINER or -1 }
 end
 
 local function PlayerBagList()
@@ -1264,7 +1252,7 @@ local function OwnedWritList()
     for _, order in ipairs(ns.WRITS or {}) do
         local writID = ns.WritItemID(order)
         if writID and not seen[writID] and not ns.IsSkipped("writs", writID) and not ns.WritDone(order) then
-            local owned = ns.CountItem(writID) or 0
+            local owned = ns.CountOwned and ns.CountOwned(writID) or ns.CountItem(writID) or 0
             if owned > 0 then
                 seen[writID] = true
                 local row = ns.ScoreWrit and ns.ScoreWrit(order)
