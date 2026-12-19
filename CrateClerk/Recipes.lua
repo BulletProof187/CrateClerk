@@ -966,7 +966,7 @@ local function BuildSheet(parent)
     local skillDash = MakeRangeDash(bar)
     skillDash:SetPoint("LEFT", skillLo, "RIGHT", 3, 0)
     local skillHi = MakeFilterBox(bar, NUM_W, nil, true)
-    skillHi:SetPoint("LEFT", skillDash, "RIGHT", 3, 0)
+    skillHi:SetPoint("LEFT", skillDash, "RIGHT", 8, 0)
     skillHi.store = "skillHi"
 
     local nameBox = MakeFilterBox(bar, NAME_W, "Name", false)
@@ -981,7 +981,7 @@ local function BuildSheet(parent)
     local levelDash = MakeRangeDash(bar)
     levelDash:SetPoint("LEFT", levelLo, "RIGHT", 3, 0)
     local levelHi = MakeFilterBox(bar, NUM_W, nil, true)
-    levelHi:SetPoint("LEFT", levelDash, "RIGHT", 3, 0)
+    levelHi:SetPoint("LEFT", levelDash, "RIGHT", 8, 0)
     levelHi.store = "levelHi"
 
     local slotDrop = MakeDrop(bar, "Slot", "slots")
@@ -997,7 +997,7 @@ local function BuildSheet(parent)
     local favorDash = MakeRangeDash(bar)
     favorDash:SetPoint("LEFT", favorLo, "RIGHT", 3, 0)
     local favorHi = MakeFilterBox(bar, NUM_W, nil, true)
-    favorHi:SetPoint("LEFT", favorDash, "RIGHT", 3, 0)
+    favorHi:SetPoint("LEFT", favorDash, "RIGHT", 8, 0)
     favorHi.store = "favorHi"
 
     ChainFilterTab({ skillLo, skillHi, nameBox, levelLo, levelHi, favorLo, favorHi })
