@@ -17,6 +17,12 @@ local GAP = 8
 local ONLY_W = 92
 local SCROLL_W = 28
 local LEFT_PAD = 4
+local FILTER_H = 22
+local FILTER_BAR = 26
+local NUM_W = 34
+local DROP_W = 86
+local CLEAR_W = 52
+local BLANK = ""
 
 local REP_ORDER = { "Friendly", "Honored", "Revered", "Exalted" }
 local NONE_LABEL = "No standing required"
@@ -29,6 +35,22 @@ local CELL_DIM = { 0.78, 0.71, 0.54 }
 
 local sheet
 local tipRow
+local openMenu
+local LayoutList
+local RefreshDropOptions
+local CloseMenus
+local syncingFilters
+local filters = {
+    skillLo = "",
+    skillHi = "",
+    name = "",
+    levelLo = "",
+    levelHi = "",
+    favorLo = "",
+    favorHi = "",
+    slots = nil,
+    kinds = nil,
+}
 
 local function ItemTexture(itemID)
     itemID = tonumber(itemID)
@@ -136,15 +158,113 @@ local function SortedGroup(rows)
     return rows
 end
 
+local function Trim(text)
+    return (tostring(text or ""):match("^%s*(.-)%s*$")) or ""
+end
+
+local function Bound(text)
+    text = Trim(text)
+    if text == "" then return nil end
+    return tonumber(text)
+end
+
+local function InRange(value, loText, hiText)
+    local lo, hi = Bound(loText), Bound(hiText)
+    if not lo and not hi then return true end
+    if value == nil then return false end
+    if lo and value < lo then return false end
+    if hi and value > hi then return false end
+    return true
+end
+
+local function FieldKey(value)
+    if not value or value == "" then return BLANK end
+    return value
+end
+
+local function FieldLabel(value)
+    if not value or value == "" then return "(Blank)" end
+    return value
+end
+
+local function TextHas(haystack, needle)
+    if not haystack or haystack == "" or not needle or needle == "" then return false end
+    return tostring(haystack):lower():find(needle, 1, true) ~= nil
+end
+
+local function UniqueValues(prof, field)
+    local seen, list, hasBlank = {}, {}, false
+    for _, rec in ipairs((ns.RECIPE_CATALOG and ns.RECIPE_CATALOG[prof]) or {}) do
+        local key = FieldKey(rec[field])
+        if key == BLANK then
+            hasBlank = true
+        elseif not seen[key] then
+            seen[key] = true
+            list[#list + 1] = key
+        end
+    end
+    table.sort(list)
+    if hasBlank then list[#list + 1] = BLANK end
+    return list
+end
+
+local function AllSelected(values)
+    local sel = {}
+    for _, value in ipairs(values) do
+        sel[value] = true
+    end
+    return sel
+end
+
+local function SelectedCount(sel, values)
+    local n = 0
+    for _, value in ipairs(values) do
+        if sel and sel[value] then n = n + 1 end
+    end
+    return n
+end
+
+local function EnsureMulti(prof)
+    local slots = UniqueValues(prof, "slot")
+    local kinds = UniqueValues(prof, "armor")
+    if not filters.slots then filters.slots = AllSelected(slots) end
+    if not filters.kinds then filters.kinds = AllSelected(kinds) end
+    return slots, kinds
+end
+
+local function MultiAllows(sel, values, value)
+    if not sel then return true end
+    if SelectedCount(sel, values) == #values then return true end
+    return sel[FieldKey(value)] and true or false
+end
+
+local function RecipeMatches(rec, slots, kinds)
+    if not InRange(rec.skill, filters.skillLo, filters.skillHi) then return false end
+    if not InRange(rec.level, filters.levelLo, filters.levelHi) then return false end
+    if not InRange(rec.favor, filters.favorLo, filters.favorHi) then return false end
+    local needle = Trim(filters.name):lower()
+    if needle ~= "" then
+        if not (TextHas(RecipeName(rec), needle) or TextHas(rec.name, needle)) then
+            return false
+        end
+    end
+    if not MultiAllows(filters.slots, slots, rec.slot) then return false end
+    if not MultiAllows(filters.kinds, kinds, rec.armor) then return false end
+    return true
+end
+
 local function BuildDisplay(prof)
     local catalog = ns.RECIPE_CATALOG and ns.RECIPE_CATALOG[prof]
+    local slots, kinds = EnsureMulti(prof)
     local none, byRep = {}, {}
     for _, rec in ipairs(catalog or {}) do
-        if rec.rep and rec.rep ~= "" then
-            byRep[rec.rep] = byRep[rec.rep] or {}
-            byRep[rec.rep][#byRep[rec.rep] + 1] = rec
-        else
-            none[#none + 1] = rec
+        if RecipeMatches(rec, slots, kinds) then
+            if rec.rep and rec.rep ~= "" then
+                byRep[rec.rep] = byRep[rec.rep] or {}
+                byRep[rec.rep][#byRep[rec.rep] + 1] = rec
+            else
+                none[#none + 1] = rec
+            end
         end
     end
     local display = {}
@@ -395,9 +515,10 @@ local function PaintProfTabs()
     end
 end
 
-local function LayoutList()
+function LayoutList()
     if not sheet then return end
     local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
+    if RefreshDropOptions then RefreshDropOptions() end
     local display = BuildDisplay(prof)
     local skillW, recipeW, levelW, slotW, kindW, favorNumW, favorW = ColumnWidths(display)
     sheet.cols = { skillW, recipeW, levelW, slotW, kindW, favorW }
@@ -478,6 +599,191 @@ local function LayoutList()
     if ns.PaintRecipesFavorFooter then ns.PaintRecipesFavorFooter() end
 end
 
+function CloseMenus()
+    if sheet and sheet.filterMenu then sheet.filterMenu:Hide() end
+    openMenu = nil
+    if sheet and sheet.menuCatcher then sheet.menuCatcher:Hide() end
+end
+
+local function ApplyFilters()
+    if sheet and sheet.scroll then sheet.scroll:SetVerticalScroll(0) end
+    LayoutList()
+end
+
+local function SyncHint(box)
+    if box and box.hint then
+        box.hint:SetShown(Trim(box:GetText()) == "")
+    end
+end
+
+local function MakeFilterBox(parent, width, hint, numeric)
+    local box = CreateFrame("EditBox", nil, parent, numeric and "NumericInputBoxTemplate" or "InputBoxTemplate")
+    box:SetAutoFocus(false)
+    box:SetSize(width, FILTER_H)
+    box:SetMaxLetters(numeric and 6 or 64)
+    box:SetTextInsets(6, 6, 0, 0)
+    if numeric then box:SetNumeric(true) end
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnTextChanged", function(self)
+        SyncHint(self)
+        if self.store then filters[self.store] = self:GetText() or "" end
+        if not syncingFilters then ApplyFilters() end
+    end)
+    box:SetScript("OnEditFocusGained", function(self) SyncHint(self) end)
+    box:SetScript("OnEditFocusLost", function(self) SyncHint(self) end)
+    local label = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    label:SetPoint("LEFT", 8, 0)
+    label:SetPoint("RIGHT", -6, 0)
+    label:SetJustifyH("LEFT")
+    label:SetText(hint)
+    ns.UseQuestFont(label, 10)
+    label:SetTextColor(0.55, 0.55, 0.6)
+    box.hint = label
+    SyncHint(box)
+    return box
+end
+
+local function PaintDropLabel(drop)
+    if not drop then return end
+    local values = drop.values or {}
+    local sel = drop.store and filters[drop.store]
+    local n = SelectedCount(sel, values)
+    if n == 0 or n == #values then
+        drop.label:SetText(drop.title)
+    elseif n == 1 then
+        for _, value in ipairs(values) do
+            if sel[value] then
+                drop.label:SetText(FieldLabel(value))
+                break
+            end
+        end
+    else
+        drop.label:SetText(drop.title .. " (" .. n .. ")")
+    end
+end
+
+local function FillMenu(drop)
+    local menu = sheet.filterMenu
+    local values = drop.values or {}
+    local sel = filters[drop.store] or {}
+    local rowH = 20
+    for i, value in ipairs(values) do
+        local row = menu.rows[i]
+        if not row then
+            row = CreateFrame("CheckButton", nil, menu, "UICheckButtonTemplate")
+            row:SetSize(20, 20)
+            local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            text:SetPoint("LEFT", row, "RIGHT", 2, 0)
+            text:SetJustifyH("LEFT")
+            ns.UseQuestFont(text, 11)
+            row.text = text
+            menu.rows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 6, -4 - (i - 1) * rowH)
+        row.value = value
+        row.store = drop.store
+        row:SetChecked(sel[value] and true or false)
+        row.text:SetText(FieldLabel(value))
+        row:SetScript("OnClick", function(self)
+            local map = filters[self.store] or {}
+            map[self.value] = self:GetChecked() and true or false
+            filters[self.store] = map
+            PaintDropLabel(sheet.slotDrop)
+            PaintDropLabel(sheet.kindDrop)
+            ApplyFilters()
+        end)
+        row:Show()
+    end
+    for i = #values + 1, #menu.rows do menu.rows[i]:Hide() end
+    menu:SetSize(150, math.max(8 + #values * rowH, 28))
+end
+
+local function OpenMenu(drop)
+    if openMenu == drop.menuFor then
+        CloseMenus()
+        return
+    end
+    CloseMenus()
+    FillMenu(drop)
+    local menu = sheet.filterMenu
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT", drop, "BOTTOMLEFT", 0, -2)
+    menu:Show()
+    sheet.menuCatcher:Show()
+    openMenu = drop.menuFor
+end
+
+local function MakeDrop(parent, title, store)
+    local drop = CreateFrame("Button", nil, parent)
+    drop:SetSize(DROP_W, FILTER_H)
+    local bg = drop:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.12, 0.10, 0.07, 0.9)
+    drop.bg = bg
+    drop:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    local label = drop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", 6, 0)
+    label:SetPoint("RIGHT", -14, 0)
+    label:SetJustifyH("LEFT")
+    ns.UseQuestFont(label, 11)
+    drop.label = label
+    local arrow = drop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    arrow:SetPoint("RIGHT", -4, 0)
+    arrow:SetText("v")
+    ns.UseQuestFont(arrow, 10)
+    drop.title = title
+    drop.store = store
+    drop.menuFor = store
+    drop:SetScript("OnClick", function(self)
+        OpenMenu(self)
+    end)
+    return drop
+end
+
+local function ClearFilters()
+    CloseMenus()
+    filters.skillLo, filters.skillHi = "", ""
+    filters.name = ""
+    filters.levelLo, filters.levelHi = "", ""
+    filters.favorLo, filters.favorHi = "", ""
+    local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
+    filters.slots = AllSelected(UniqueValues(prof, "slot"))
+    filters.kinds = AllSelected(UniqueValues(prof, "armor"))
+    if sheet then
+        local boxes = {
+            sheet.skillLo, sheet.skillHi, sheet.nameBox,
+            sheet.levelLo, sheet.levelHi, sheet.favorLo, sheet.favorHi,
+        }
+        syncingFilters = true
+        for _, box in ipairs(boxes) do
+            if box then
+                box:SetText("")
+                SyncHint(box)
+            end
+        end
+        syncingFilters = false
+        PaintDropLabel(sheet.slotDrop)
+        PaintDropLabel(sheet.kindDrop)
+    end
+    ApplyFilters()
+end
+
+function RefreshDropOptions()
+    if not sheet then return end
+    local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
+    local slots, kinds = EnsureMulti(prof)
+    if sheet.slotDrop then
+        sheet.slotDrop.values = slots
+        PaintDropLabel(sheet.slotDrop)
+    end
+    if sheet.kindDrop then
+        sheet.kindDrop.values = kinds
+        PaintDropLabel(sheet.kindDrop)
+    end
+end
+
 local function MakeProfTab(parent, info, index)
     local tab = CreateFrame("Button", nil, parent)
     tab:SetHeight(22)
@@ -499,6 +805,9 @@ local function MakeProfTab(parent, info, index)
     tab:SetScript("OnClick", function(self)
         if not ns.db then return end
         ns.db.recipeProf = self.prof
+        filters.slots = AllSelected(UniqueValues(self.prof, "slot"))
+        filters.kinds = AllSelected(UniqueValues(self.prof, "armor"))
+        CloseMenus()
         if sheet and sheet.scroll then sheet.scroll:SetVerticalScroll(0) end
         LayoutList()
     end)
@@ -541,8 +850,75 @@ local function BuildSheet(parent)
     measure:SetAlpha(0)
     panel.measure = measure
 
+    local bar = CreateFrame("Frame", nil, panel)
+    bar:SetPoint("TOPLEFT", SIDE_W + 4, -2)
+    bar:SetPoint("TOPRIGHT", -4, -2)
+    bar:SetHeight(FILTER_BAR)
+    panel.filterBar = bar
+
+    local skillLo = MakeFilterBox(bar, NUM_W, "low", true)
+    skillLo:SetPoint("LEFT", 0, 0)
+    skillLo.store = "skillLo"
+    local skillHi = MakeFilterBox(bar, NUM_W, "high", true)
+    skillHi:SetPoint("LEFT", skillLo, "RIGHT", 2, 0)
+    skillHi.store = "skillHi"
+
+    local clear = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    clear:SetSize(CLEAR_W, FILTER_H)
+    clear:SetPoint("RIGHT", 0, 0)
+    clear:SetText("Clear")
+    clear:SetScript("OnClick", ClearFilters)
+
+    local favorHi = MakeFilterBox(bar, NUM_W, "high", true)
+    favorHi:SetPoint("RIGHT", clear, "LEFT", -6, 0)
+    favorHi.store = "favorHi"
+    local favorLo = MakeFilterBox(bar, NUM_W, "low", true)
+    favorLo:SetPoint("RIGHT", favorHi, "LEFT", -2, 0)
+    favorLo.store = "favorLo"
+
+    local kindDrop = MakeDrop(bar, "Type", "kinds")
+    kindDrop:SetPoint("RIGHT", favorLo, "LEFT", -6, 0)
+    local slotDrop = MakeDrop(bar, "Slot", "slots")
+    slotDrop:SetPoint("RIGHT", kindDrop, "LEFT", -4, 0)
+
+    local levelHi = MakeFilterBox(bar, NUM_W, "high", true)
+    levelHi:SetPoint("RIGHT", slotDrop, "LEFT", -6, 0)
+    levelHi.store = "levelHi"
+    local levelLo = MakeFilterBox(bar, NUM_W, "low", true)
+    levelLo:SetPoint("RIGHT", levelHi, "LEFT", -2, 0)
+    levelLo.store = "levelLo"
+
+    local nameBox = MakeFilterBox(bar, 120, "Name", false)
+    nameBox:SetPoint("LEFT", skillHi, "RIGHT", 6, 0)
+    nameBox:SetPoint("RIGHT", levelLo, "LEFT", -6, 0)
+    nameBox.store = "name"
+
+    panel.skillLo, panel.skillHi = skillLo, skillHi
+    panel.nameBox = nameBox
+    panel.levelLo, panel.levelHi = levelLo, levelHi
+    panel.slotDrop, panel.kindDrop = slotDrop, kindDrop
+    panel.favorLo, panel.favorHi = favorLo, favorHi
+    panel.clearBtn = clear
+
+    local catcher = CreateFrame("Button", nil, UIParent)
+    catcher:SetAllPoints(UIParent)
+    catcher:SetFrameStrata("DIALOG")
+    catcher:Hide()
+    catcher:SetScript("OnClick", CloseMenus)
+    panel.menuCatcher = catcher
+
+    local menu = CreateFrame("Frame", nil, UIParent)
+    menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    menu:EnableMouse(true)
+    menu:Hide()
+    local menuBg = menu:CreateTexture(nil, "BACKGROUND")
+    menuBg:SetAllPoints()
+    menuBg:SetColorTexture(0.08, 0.07, 0.05, 0.96)
+    menu.rows = {}
+    panel.filterMenu = menu
+
     local scroll = CreateFrame("ScrollFrame", "CrateClerkRecipesScroll", panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -4)
+    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -(FILTER_BAR + 2))
     scroll:SetPoint("BOTTOMRIGHT", -SCROLL_W, 4)
     scroll:SetClipsChildren(true)
     local content = CreateFrame("Frame", nil, scroll)
@@ -578,15 +954,25 @@ function ns.ShowRecipesPage(on)
         panel:Show()
         LayoutList()
     else
+        CloseMenus()
         panel:Hide()
     end
 end
 
 function ns.PaintRecipesFavorFooter()
     local frame = ns.frame
-    if not (frame and frame.balance) then return end
-    frame.balance:SetText(FavorMarkup(FavorHeld()))
+    if not frame then return end
+    if frame.balance then frame.balance:SetText("") end
     if frame.ready then frame.ready:Hide() end
+    if frame.recipeFavor then
+        frame.recipeFavor:SetText("Total Merchant's Favor: " .. FavorMarkup(FavorHeld()))
+        frame.recipeFavor:Show()
+    end
+end
+
+function ns.HideRecipesFavorFooter()
+    local frame = ns.frame
+    if frame and frame.recipeFavor then frame.recipeFavor:Hide() end
 end
 
 function ns.RefreshRecipes()

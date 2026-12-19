@@ -1422,6 +1422,7 @@ function ns.Refresh()
         if frame.centerScan then frame.centerScan:Hide() end
         frame.balance:SetText("")
         frame.ready:Hide()
+        if ns.HideRecipesFavorFooter then ns.HideRecipesFavorFooter() end
         if book == "TSM" then
             frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
         elseif book == "Auctionator" then
@@ -1460,6 +1461,7 @@ function ns.Refresh()
         PaintTabs(frame)
         return
     end
+    if ns.HideRecipesFavorFooter then ns.HideRecipesFavorFooter() end
     if frame.bankNote then frame.bankNote:Hide() end
     grid:Show()
     local cols = PAGES[page]
@@ -1985,6 +1987,12 @@ function ns.BuildWindow()
         if frame.options:IsShown() then frame.options:Hide() else frame.options:Show() end
     end)
     frame.optionsBtn = options
+
+    frame.recipeFavor = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    frame.recipeFavor:SetPoint("BOTTOMRIGHT", options, "BOTTOMLEFT", -10, -10)
+    frame.recipeFavor:SetJustifyH("RIGHT")
+    ns.UseQuestFont(frame.recipeFavor, 12)
+    frame.recipeFavor:Hide()
 
     local clear = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     clear:SetSize(90, 22)
