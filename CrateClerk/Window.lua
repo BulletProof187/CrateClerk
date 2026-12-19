@@ -1440,8 +1440,12 @@ function ns.Refresh()
         if frame.scanBtn then frame.scanBtn:Hide() end
         if frame.recommend then frame.recommend:Hide() end
         if frame.bankNote then frame.bankNote:Hide() end
-        frame.balance:SetText("")
-        frame.ready:Hide()
+        if ns.PaintRecipesFavorFooter then
+            ns.PaintRecipesFavorFooter()
+        else
+            frame.balance:SetText("")
+            frame.ready:Hide()
+        end
         if book == "TSM" then
             frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
         elseif book == "Auctionator" then

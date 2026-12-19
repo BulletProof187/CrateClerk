@@ -1,7 +1,8 @@
 -- Recipes tab: Merchant's Favor vendor lists as a scrolling table, grouped by standing.
 -- Left profession labels are text buttons (not bottom-tab art). Both factions' exclusive
 -- items stay on the list, with Alliance only / Horde only marks.
--- Columns, left to right: skill, recipe (icon + name), level, slot, armor or weapon type.
+-- Columns, left to right: skill, recipe (icon + name), level, slot, armor or weapon type,
+-- then Merchant's Favor price (number + live currency icon).
 -- No column titles. Each column is only as wide as its widest entry on the open list.
 local ADDON, ns = ...
 
@@ -10,6 +11,8 @@ local ROW_H = 22
 local HEAD_H = 18
 local RULE_H = 10
 local ICON = 18
+local FAVOR_ICON = 14
+local FAVOR_ICON_GAP = 3
 local GAP = 8
 local ONLY_W = 92
 local SCROLL_W = 28
@@ -55,6 +58,40 @@ end
 local function LevelText(level)
     if not level then return "" end
     return "lvl " .. tostring(level)
+end
+
+local function FavorInfo()
+    if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and ns.FAVOR_CURRENCY then
+        local info = C_CurrencyInfo.GetCurrencyInfo(ns.FAVOR_CURRENCY)
+        if type(info) == "table" then return info end
+    end
+end
+
+-- Live Merchant's Favor icon from the Forever currency API.
+local function FavorIcon()
+    local info = FavorInfo()
+    if info and info.iconFileID then return info.iconFileID end
+    if GetCurrencyInfo and ns.FAVOR_CURRENCY then
+        local _, _, icon = GetCurrencyInfo(ns.FAVOR_CURRENCY)
+        if icon then return icon end
+    end
+    return "Interface\\Icons\\Racial_Dwarf_FindTreasure"
+end
+
+local function FavorHeld()
+    local info = FavorInfo()
+    if info and info.quantity ~= nil then return info.quantity end
+    if ns.FavorOnHand then return ns.FavorOnHand() end
+end
+
+local function FavorMarkup(amount)
+    local icon = FavorIcon()
+    local mark = icon and ("|T" .. tostring(icon) .. ":0|t") or ""
+    local text = amount ~= nil and tostring(amount) or "?"
+    if mark ~= "" then
+        return text .. " " .. mark
+    end
+    return text
 end
 
 local function ShowItemTip(owner, rec)
@@ -143,7 +180,7 @@ local function Measure(text)
 end
 
 local function ColumnWidths(display)
-    local skillW, recipeW, levelW, slotW, kindW = 0, 0, 0, 0, 0
+    local skillW, recipeW, levelW, slotW, kindW, favorNumW = 0, 0, 0, 0, 0, 0
     for _, entry in ipairs(display) do
         if entry.kind == "row" then
             local rec = entry.rec
@@ -166,9 +203,17 @@ local function ColumnWidths(display)
                 local w = Measure(rec.armor)
                 if w > kindW then kindW = w end
             end
+            if rec.favor then
+                local w = Measure(tostring(rec.favor))
+                if w > favorNumW then favorNumW = w end
+            end
         end
     end
-    return skillW, recipeW, levelW, slotW, kindW
+    local favorW = 0
+    if favorNumW > 0 then
+        favorW = favorNumW + FAVOR_ICON_GAP + FAVOR_ICON
+    end
+    return skillW, recipeW, levelW, slotW, kindW, favorNumW, favorW
 end
 
 local function EnsureHead(index)
@@ -217,6 +262,10 @@ local function EnsureRow(index)
     row.level = MakeCell(row, "LEFT")
     row.slot = MakeCell(row, "LEFT")
     row.kind = MakeCell(row, "LEFT")
+    row.favor = MakeCell(row, "RIGHT")
+    local favorIcon = row:CreateTexture(nil, "ARTWORK")
+    favorIcon:SetSize(FAVOR_ICON, FAVOR_ICON)
+    row.favorIcon = favorIcon
 
     local icon = row:CreateTexture(nil, "ARTWORK")
     icon:SetSize(ICON, ICON)
@@ -257,7 +306,7 @@ local function EnsureRow(index)
     return row
 end
 
-local function PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW)
+local function PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW, favorNumW, favorW)
     local x = LEFT_PAD
     row.skill:ClearAllPoints()
     if skillW > 0 then
@@ -308,8 +357,22 @@ local function PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW)
         row.kind:SetWidth(kindW)
         row.kind:SetPoint("LEFT", row, "LEFT", x, 0)
         row.kind:Show()
+        x = x + kindW + GAP
     else
         row.kind:Hide()
+    end
+
+    row.favor:ClearAllPoints()
+    row.favorIcon:ClearAllPoints()
+    if favorW > 0 then
+        row.favor:SetWidth(favorNumW)
+        row.favor:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.favor:Show()
+        row.favorIcon:SetPoint("LEFT", row.favor, "RIGHT", FAVOR_ICON_GAP, 0)
+        row.favorIcon:Show()
+    else
+        row.favor:Hide()
+        row.favorIcon:Hide()
     end
 
     row.only:ClearAllPoints()
@@ -336,8 +399,8 @@ local function LayoutList()
     if not sheet then return end
     local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
     local display = BuildDisplay(prof)
-    local skillW, recipeW, levelW, slotW, kindW = ColumnWidths(display)
-    sheet.cols = { skillW, recipeW, levelW, slotW, kindW }
+    local skillW, recipeW, levelW, slotW, kindW, favorNumW, favorW = ColumnWidths(display)
+    sheet.cols = { skillW, recipeW, levelW, slotW, kindW, favorW }
     local y = 0
     local headN, ruleN, rowN = 0, 0, 0
     local width = sheet.content:GetWidth() or 1
@@ -372,9 +435,11 @@ local function LayoutList()
             row.level:SetText(LevelText(rec.level))
             row.slot:SetText(rec.slot or "")
             row.kind:SetText(rec.armor or "")
+            row.favor:SetText(rec.favor and tostring(rec.favor) or "")
+            row.favorIcon:SetTexture(FavorIcon())
             row.icon:SetTexture(ItemTexture(rec.id))
             row.name:SetText(RecipeName(rec))
-            PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW)
+            PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW, favorNumW, favorW)
             if rec.faction == "Alliance" then
                 row.only:SetText("Alliance only")
                 row.only:SetTextColor(ALLIANCE_RGB[1], ALLIANCE_RGB[2], ALLIANCE_RGB[3])
@@ -410,6 +475,7 @@ local function LayoutList()
         sheet.content:SetWidth(width)
     end
     PaintProfTabs()
+    if ns.PaintRecipesFavorFooter then ns.PaintRecipesFavorFooter() end
 end
 
 local function MakeProfTab(parent, info, index)
@@ -514,6 +580,13 @@ function ns.ShowRecipesPage(on)
     else
         panel:Hide()
     end
+end
+
+function ns.PaintRecipesFavorFooter()
+    local frame = ns.frame
+    if not (frame and frame.balance) then return end
+    frame.balance:SetText(FavorMarkup(FavorHeld()))
+    if frame.ready then frame.ready:Hide() end
 end
 
 function ns.RefreshRecipes()
