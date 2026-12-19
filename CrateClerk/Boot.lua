@@ -170,7 +170,7 @@ local function Help()
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
     ns.Say("/clerk diplomat - probe Legacy Diplomat talent (rank/5)")
-    ns.Say("/clerk slotted [itemID] - compare GetItemCount vs container walk (slotted bags)")
+    ns.Say("/clerk slotted [itemID] - list equipped bags, bank bags, and writ gear vs the bag walk")
     ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
 end
 
@@ -329,30 +329,52 @@ SlashCmdList.CRATECLERK = function(message)
         ProbeDiplomat()
     elseif command == "slotted" then
         local id = tonumber((rest:match("^(%d+)") or ""))
-        if ns.SlottedContainerItemCounts then
-            ns.Say("Equipped container items (bag slots):")
+        local rows = ns.EquippedOwnedRows and ns.EquippedOwnedRows() or {}
+        local groups = {
+            { key = "bag", title = "Equipped bags:" },
+            { key = "reagent", title = "Equipped reagent bag:" },
+            { key = "bankbag", title = "Bank bags (open the bank to read these):" },
+            { key = "gear", title = "Worn writ catalog gear:" },
+        }
+        for _, group in ipairs(groups) do
+            ns.Say(group.title)
             local any
-            for itemID, count in pairs(ns.SlottedContainerItemCounts()) do
-                any = true
-                local name = ns.ItemLabel(itemID) or ("item:" .. itemID)
-                ns.Say(string.format("  %s x%d (id %d)", name, count, itemID))
+            for _, row in ipairs(rows) do
+                if row.kind == group.key then
+                    any = true
+                    local name = ns.ItemLabel(row.id) or ("item:" .. row.id)
+                    ns.Say(string.format(
+                        "  slot %d: %s x%d (id %d)",
+                        row.inv, name, row.count or 1, row.id
+                    ))
+                end
             end
             if not any then ns.Say("  (none)") end
         end
         if not id then
-            ns.Say("Optional: /clerk slotted <itemID> compares GetItemCount vs CrateClerk walk.")
+            ns.Say("Optional: /clerk slotted <itemID> compares C_Item.GetItemCount vs the bag walk.")
             return
         end
-        local legacy = 0
-        if GetItemCount then legacy = GetItemCount(id, true) or 0 end
+        local plain, withBank = 0, 0
+        if C_Item and C_Item.GetItemCount then
+            plain = C_Item.GetItemCount(id) or 0
+            withBank = C_Item.GetItemCount(id, true) or 0
+        elseif GetItemCount then
+            plain = GetItemCount(id) or 0
+            withBank = GetItemCount(id, true) or 0
+        end
         local bags, bank = ns.CountStock(id, true)
         ns.Say(string.format(
-            "Item %d: GetItemCount(_, true)=%d | walk bags=%d bank=%d total=%d",
-            id, legacy, bags or 0, bank or 0, (bags or 0) + (bank or 0)
+            "Item %d: GetItemCount=%d bankFlag=%d | walk bags=%d bank=%d total=%d",
+            id, plain, withBank, bags or 0, bank or 0, (bags or 0) + (bank or 0)
         ))
-        local slot = ns.SlottedContainerItemCounts and ns.SlottedContainerItemCounts()[id]
-        if slot then
-            ns.Say(string.format("That id is slotted as a container x%d (excluded from walk).", slot))
+        for _, row in ipairs(rows) do
+            if row.id == id then
+                ns.Say(string.format(
+                    "That id is equipped in slot %d (%s) and stays out of the walk.",
+                    row.inv, row.kind
+                ))
+            end
         end
     else
         Help()

@@ -36,13 +36,6 @@ local function ItemInfo(id)
     if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(id) end
 end
 
-local function ItemCount(id)
-    if not id then return 0 end
-    if GetItemCount then return GetItemCount(id) or 0 end
-    if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
-    return 0
-end
-
 -- Forever/mainline player bags: backpack 0, bag slots 1..NUM_BAG_SLOTS, then reagent bag.
 -- Do not stop at NUM_BAG_SLOTS alone — that misses the reagent bag (often index 5).
 local function ReagentBagCount()
@@ -95,18 +88,23 @@ function ns.PlayerBagList()
     return list
 end
 
--- Bank main + equipped bank bags (+ reagent bank container when defined).
+-- Forever character bank tabs are Enum.BagIndex 6-14. BANK_CONTAINER is nil on
+-- 71542, so BANK_CONTAINER or -1 is the keyring. BankBag_1 is not on this enum.
 function ns.BankBagList()
     local list = {}
-    list[#list + 1] = BANK_CONTAINER or -1
-    local reagents = ReagentBagCount()
-    local first = (NUM_BAG_SLOTS or 4) + reagents + 1
-    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
-        first = Enum.BagIndex.BankBag_1
+    local first, last = 6, 14
+    if Enum and Enum.BagIndex then
+        if Enum.BagIndex.CharacterBankTab_1 ~= nil then
+            first = Enum.BagIndex.CharacterBankTab_1
+        end
+        if Enum.BagIndex.CharacterBankTab_9 ~= nil then
+            last = Enum.BagIndex.CharacterBankTab_9
+        end
     end
-    local last = first + (NUM_BANKBAGSLOTS or 7) - 1
-    for bag = first, last do list[#list + 1] = bag end
-    if REAGENTBANK_CONTAINER then list[#list + 1] = REAGENTBANK_CONTAINER end
+    if last < first then last = first end
+    for bag = first, last do
+        list[#list + 1] = bag
+    end
     return list
 end
 
@@ -121,27 +119,87 @@ local function BagInventorySlot(bagIndex)
     end
 end
 
--- Bag items equipped in player/bank container slots (not stacks inside those containers).
-function ns.SlottedContainerItemCounts()
-    local counts = {}
-    local function note(bagIndex)
-        local inv = BagInventorySlot(bagIndex)
-        if not inv then return end
-        local id = GetInventoryItemID and GetInventoryItemID("player", inv)
-        if id then counts[id] = (counts[id] or 0) + 1 end
+local function InventoryItemID(slot)
+    if slot == nil or not GetInventoryItemID then return nil end
+    return GetInventoryItemID("player", slot)
+end
+
+local function InventoryStack(slot)
+    if slot == 0 and GetInventoryItemCount then
+        local n = GetInventoryItemCount("player", 0)
+        if type(n) == "number" and n > 0 then return n end
     end
-    for bag = 1, NUM_BAG_SLOTS or 4 do note(bag) end
+    return 1
+end
+
+-- Writ papers, sealed writs, receipt, crate items, crate fillings, and writ deliveries.
+function ns.IsWritOwnedCatalogID(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return false end
+    if ns.writByItemID and ns.writByItemID[itemID] then return true end
+    if ns.crateByID and ns.crateByID[itemID] then return true end
+    if itemID == ns.SEALED_WRIT or itemID == ns.RECEIPT_ITEM then return true end
+    if ns.SEALED_WRIT_BY_RANK then
+        for _, info in pairs(ns.SEALED_WRIT_BY_RANK) do
+            if info and info.id == itemID then return true end
+        end
+    end
+    for _, order in ipairs(ns.WRITS or {}) do
+        if order.item == itemID then return true end
+    end
+    for _, crate in ipairs(ns.CRATES or {}) do
+        for _, bundle in ipairs(crate.bundles or {}) do
+            if bundle.id == itemID then return true end
+        end
+    end
+    return false
+end
+
+local function NoteSlottedBag(rows, counts, bagIndex, kind)
+    local inv = BagInventorySlot(bagIndex)
+    if not inv then return end
+    -- Tab 6 inventory slot 64 is Character Bank Tab Bag (DNT), not a player bag.
+    if inv == 64 then return end
+    local id = InventoryItemID(inv)
+    if not id then return end
+    counts[id] = (counts[id] or 0) + 1
+    rows[#rows + 1] = { kind = kind, bag = bagIndex, inv = inv, id = id, count = 1 }
+end
+
+-- Equipped bag items, bank-tab bags, and worn catalog gear. Contents stay in the grids.
+function ns.EquippedOwnedRows()
+    local rows, counts = {}, {}
+    for bag = 1, NUM_BAG_SLOTS or 4 do
+        NoteSlottedBag(rows, counts, bag, "bag")
+    end
     if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil then
-        note(Enum.BagIndex.ReagentBag)
+        NoteSlottedBag(rows, counts, Enum.BagIndex.ReagentBag, "reagent")
     else
         local probe = (NUM_BAG_SLOTS or 4) + ReagentBagCount()
-        if probe > (NUM_BAG_SLOTS or 4) then note(probe) end
+        if probe > (NUM_BAG_SLOTS or 4) then
+            NoteSlottedBag(rows, counts, probe, "reagent")
+        end
     end
-    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 ~= nil then
-        local first = Enum.BagIndex.BankBag_1
-        local n = NUM_BANKBAGSLOTS or 7
-        for bag = first, first + n - 1 do note(bag) end
+    for _, bag in ipairs(ns.BankBagList()) do
+        NoteSlottedBag(rows, counts, bag, "bankbag")
     end
+    for slot = 0, 19 do
+        local id = InventoryItemID(slot)
+        if id and ns.IsWritOwnedCatalogID(id) then
+            rows[#rows + 1] = {
+                kind = "gear",
+                inv = slot,
+                id = id,
+                count = InventoryStack(slot),
+            }
+        end
+    end
+    return rows, counts
+end
+
+-- Bag items equipped in player/bank container slots (not stacks inside those containers).
+function ns.SlottedContainerItemCounts()
+    local _, counts = ns.EquippedOwnedRows()
     return counts
 end
 
@@ -541,8 +599,9 @@ function ns.ScannedPriceOf(itemID)
     return ns.RealNetPriceOf(itemID)
 end
 
--- Count item stacks inside container slots only (excludes bag items equipped in bag slots).
--- Bank containers are readable with the bank UI closed on Forever (CrateClerk-confirmed).
+-- Count item stacks inside container slots only. Equipped bags, bank-tab bags,
+-- and worn gear are inventory slots, so they stay out of this sum.
+-- Bank tab grids return 0 slots while the banker is closed (in game 19 Dec 2026).
 function ns.CountStock(itemID, withBank)
     if not itemID then return 0, 0, 0 end
     local bags = CountInContainers(ns.PlayerBagList(), itemID)
@@ -569,7 +628,8 @@ function ns.CountItem(itemID)
     if not itemID then return 0 end
     local ok, walked = pcall(CountInContainers, ns.PlayerBagList(), itemID)
     if ok and type(walked) == "number" then return walked end
-    return ItemCount(itemID)
+    -- Do not fall back to GetItemCount: that call counts the equipped bag and worn gear.
+    return 0
 end
 
 function ns.FavorOnHand()

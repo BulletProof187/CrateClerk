@@ -223,7 +223,9 @@ end
 
 local function BankBagList()
     if ns.BankBagList then return ns.BankBagList() end
-    return { BANK_CONTAINER or -1 }
+    local list = {}
+    for bag = 6, 14 do list[#list + 1] = bag end
+    return list
 end
 
 local function PlayerBagList()
