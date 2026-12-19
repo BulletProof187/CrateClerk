@@ -958,7 +958,7 @@ local function BuildSheet(parent)
     bar:SetHeight(FILTER_BAR)
     panel.filterBar = bar
 
-    local skillLabel = MakeFilterLabel(bar, "Skill")
+    local skillLabel = MakeFilterLabel(bar, "Skill:")
     skillLabel:SetPoint("LEFT", 0, 0)
     local skillLo = MakeFilterBox(bar, NUM_W, nil, true)
     skillLo:SetPoint("LEFT", skillLabel, "RIGHT", LABEL_GAP, 0)
@@ -973,7 +973,7 @@ local function BuildSheet(parent)
     nameBox:SetPoint("LEFT", skillHi, "RIGHT", 8, 0)
     nameBox.store = "name"
 
-    local levelLabel = MakeFilterLabel(bar, "Level")
+    local levelLabel = MakeFilterLabel(bar, "Level:")
     levelLabel:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
     local levelLo = MakeFilterBox(bar, NUM_W, nil, true)
     levelLo:SetPoint("LEFT", levelLabel, "RIGHT", LABEL_GAP, 0)
@@ -984,16 +984,12 @@ local function BuildSheet(parent)
     levelHi:SetPoint("LEFT", levelDash, "RIGHT", 3, 0)
     levelHi.store = "levelHi"
 
-    local slotLabel = MakeFilterLabel(bar, "Slot")
-    slotLabel:SetPoint("LEFT", levelHi, "RIGHT", 8, 0)
     local slotDrop = MakeDrop(bar, "Slot", "slots")
-    slotDrop:SetPoint("LEFT", slotLabel, "RIGHT", LABEL_GAP, 0)
-    local kindLabel = MakeFilterLabel(bar, "Type")
-    kindLabel:SetPoint("LEFT", slotDrop, "RIGHT", 8, 0)
+    slotDrop:SetPoint("LEFT", levelHi, "RIGHT", 8, 0)
     local kindDrop = MakeDrop(bar, "Type", "kinds")
-    kindDrop:SetPoint("LEFT", kindLabel, "RIGHT", LABEL_GAP, 0)
+    kindDrop:SetPoint("LEFT", slotDrop, "RIGHT", 8, 0)
 
-    local favorLabel = MakeFilterLabel(bar, "Favor")
+    local favorLabel = MakeFilterLabel(bar, "Favor:")
     favorLabel:SetPoint("LEFT", kindDrop, "RIGHT", 8, 0)
     local favorLo = MakeFilterBox(bar, NUM_W, nil, true)
     favorLo:SetPoint("LEFT", favorLabel, "RIGHT", LABEL_GAP, 0)
