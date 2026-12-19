@@ -21,6 +21,8 @@
 - `/clerk news` and the splash did nothing after footer relayout (`Splash.lua`): `LayoutSplashFooter` called `LayoutBody` before the local was declared (Lua 5.1 resolves that to a nil global). `LayoutBody` is defined above `LayoutSplashFooter`; `verify.ps1` guards declaration order.
 - Saved native auction prices expire after one day (`NativeScan.lua` `NATIVE_PRICE_AGE`). `CrateClerkDB.nativePrices` stores `{ copper, at }`. An old bare number is rewritten from `nativeScanAt`. Expired prices are ignored, so a later scan can store a higher price. An item this scan did not see is left until its stamp is older than a day.
 - The native full-scan cooldown starts when the replicate dump arrives (`REPLICATE_ITEM_LIST_UPDATE` sets `nativeReplicateAt`), not when the request is sent. A timeout or a failed call does not lock replicate for 15 minutes.
+- Plan Favor no longer adds writ papers or writ delivery items after the scan (`Planner.lua` `AddMissingCounterparts` skips `kind == "favor"`). Writs give no Favor; crate fillings can share itemIDs with writ deliveries.
+- Plan Favor: if the chosen crate or its filling is missing from the AH or listed short, the remainder is filled with the next best crate and that crate's fillings (`Planner.lua` `FavorListed` / `FavorFillShort` / `AddFavor`).
 
 ### Internal / tooling
 - Removed unused `ns.NOTARIZED_LABEL`, `ns.DB`, `ns.WritQuestInLog`, `ns.TradeQuestID`, and `ns.IsHighValueWrit`. Bag sparkle still reads the saved sparkle settings. Dropped leftover Plan `steps` strings the 2.0.3 window already did not show. Dropped unused `nativeScanDone`.

@@ -720,8 +720,33 @@ local function FavorChoices()
     return choices
 end
 
+-- Listed count for Favor crate and filling rows. After a live scan, a queried
+-- item with no ladder is none on the AH. Unqueried stays unknown so the next
+-- crate can still be chosen and then scanned.
+local function FavorListed(itemID)
+    local listed = stock[itemID]
+    if listed ~= nil then return listed end
+    if livePricesOnly and survey.tried and survey.tried[itemID] then
+        return 0
+    end
+    return nil
+end
+
+local function FavorRoom(list, itemID)
+    local listed = FavorListed(itemID)
+    if listed == nil then return math.huge end
+    local used = list.byID[itemID] and list.byID[itemID].need or 0
+    return max(0, listed + Owned(itemID) - used)
+end
+
+local function FavorPoolRoom(used, itemID)
+    local listed = FavorListed(itemID)
+    if listed == nil then return math.huge end
+    return max(0, listed + Owned(itemID) - (used[itemID] or 0))
+end
+
 local function Fits(list, choice)
-    return min(Room(list, choice.crate.id), floor(Room(list, choice.bundle.id) / choice.bundle.count))
+    return min(FavorRoom(list, choice.crate.id), floor(FavorRoom(list, choice.bundle.id) / choice.bundle.count))
 end
 
 -- Virtual stock room while building a scan pool (before committing AddLine).
@@ -732,7 +757,7 @@ local function PoolRoom(used, itemID)
 end
 
 local function PoolFits(used, choice)
-    return min(PoolRoom(used, choice.crate.id), floor(PoolRoom(used, choice.bundle.id) / choice.bundle.count))
+    return min(FavorPoolRoom(used, choice.crate.id), floor(FavorPoolRoom(used, choice.bundle.id) / choice.bundle.count))
 end
 
 local function PoolTake(used, choice, count)
@@ -795,6 +820,30 @@ local function AddFavor(list, favorNeeded)
         if n > 0 then
             CommitCrateFills(list, entry.choice, n)
             left = left - entry.choice.favor * n
+        end
+    end
+    -- Chosen crate or filling ran out: keep going with the next best crate.
+    if left > 0 then
+        local rest = {}
+        for _, choice in ipairs(choices) do
+            local crateLive = PlanUnit(choice.crate.id)
+            local fillLive = PlanUnit(choice.bundle.id)
+            local realNetEach = (crateLive and fillLive)
+                and ((choice.coin or 0) - crateLive - fillLive * choice.bundle.count)
+                or -math.huge
+            rest[#rest + 1] = { choice = choice, realNetEach = realNetEach }
+        end
+        table.sort(rest, function(a, b)
+            if a.realNetEach ~= b.realNetEach then return a.realNetEach > b.realNetEach end
+            return a.choice.each < b.choice.each
+        end)
+        for _, entry in ipairs(rest) do
+            if left <= 0 then break end
+            local n = min(ceil(left / entry.choice.favor), Fits(list, entry.choice))
+            if n > 0 then
+                CommitCrateFills(list, entry.choice, n)
+                left = left - entry.choice.favor * n
+            end
         end
     end
     if left > 0 then
@@ -1608,6 +1657,29 @@ local function Shortages(list)
     return names
 end
 
+-- Favor crate or filling the scan could not buy (none listed, Listed ?, or short).
+local function FavorFillShort(list)
+    if not list then return false end
+    for _, line in ipairs(list.lines or {}) do
+        local favorLine = false
+        for _, why in ipairs(line.purposes or {}) do
+            if why == "fill for Favor" or why == "crate filling" then
+                favorLine = true
+                break
+            end
+        end
+        if favorLine and (line.buy or 0) > 0 and not line.priceGap then
+            if survey.tried and survey.tried[line.id] and not HasLadder(line.id) then
+                return true
+            end
+            if line.liveAvail and line.liveAvail < line.buy then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function Unchecked(list)
     local count = 0
     for _, line in ipairs(list.lines) do
@@ -1760,6 +1832,9 @@ end
 -- incomplete writ paper the player already has, must bring its other side along.
 local function AddMissingCounterparts(list)
     if not (list and list.byID and ns.WRITS) then return false end
+    -- Favor is crates only. Writs give no Favor, and crate fillings can share
+    -- itemIDs with writ deliveries.
+    if list.kind == "favor" then return false end
     local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
     local added = false
     for _, order in ipairs(ns.WRITS) do
@@ -1869,6 +1944,19 @@ local function FinishSurvey()
             if Unchecked(plan) > 0 then return StartSurvey(true) end
             return FinishSurvey()
         end
+    end
+    -- Favor: a crate or filling that is missing or short yields to the next crate.
+    if FavorFillShort(plan) and survey.pass < MAX_PASSES then
+        livePricesOnly = true
+        local fromBuild = plan.fromBuild
+        survey.pass = survey.pass + 1
+        plan = ns.BuildPlan()
+        plan.fromBuild = fromBuild
+        plan.pricedLive = true
+        ApplyLive(plan)
+        if sheet then sheet:Refresh() end
+        if Unchecked(plan) > 0 then return StartSurvey(true) end
+        if FavorFillShort(plan) then return FinishSurvey() end
     end
     plan.scanned = ((survey.seen or 0) > 0) or HasAnyLadder()
     ApplyLive(plan)
