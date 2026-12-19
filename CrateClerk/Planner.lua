@@ -1015,38 +1015,97 @@ end
 
 local function AppendGapWrits(list, rows)
     for _, row in ipairs(rows or {}) do
-        CommitGapWrit(list, row)
+        if not (list.forcedOwned and row.writID and list.forcedOwned[row.writID]) then
+            CommitGapWrit(list, row)
+        end
     end
 end
 
--- Force owned writs: every unfinished owned writ goes on the list first.
--- Returns the reputation those priced writs add.
-local function CommitForcedOwnedWrits(list)
-    if OwnedWritPlanMode() ~= "force" or not list then return 0 end
+-- Owned unfinished writs, cheapest Cost per rep first.
+local function OwnedUnfinishedRows()
     local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
-    local seen, addedRep = {}, 0
+    local rows, seen = {}, {}
     for _, order in ipairs(ns.WRITS or {}) do
         local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
         if writID and not seen[writID] and not ns.WritDone(order, byWrit)
             and not (ns.IsSkipped and ns.IsSkipped("writs", writID))
             and WritOwnedUnfinished(order, byWrit) then
             seen[writID] = true
-            list.forcedOwned = list.forcedOwned or {}
-            list.forcedOwned[writID] = true
             local row = ns.ScoreWrit and ns.ScoreWrit(order)
             if row and row.writID and not row.skipped then
-                local writKnown = PricedUnit(row.writID)
-                local matKnown = order.item and PricedUnit(order.item)
-                if not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0 then
-                    CommitGapWrit(list, row)
-                else
-                    CommitWrit(list, row)
-                    addedRep = addedRep + (row.rep or 0)
-                end
+                rows[#rows + 1] = row
             end
         end
     end
+    table.sort(rows, function(a, b)
+        if a.each and b.each and a.each ~= b.each then return a.each < b.each end
+        if a.each ~= nil and b.each == nil then return true end
+        if a.each == nil and b.each ~= nil then return false end
+        return (a.nameKey or "") < (b.nameKey or "")
+    end)
+    return rows
+end
+
+local function MarkForcedOwned(list, writID)
+    list.forcedOwned = list.forcedOwned or {}
+    list.forcedOwned[writID] = true
+end
+
+local function WritPriceMissing(row)
+    local order = row.order
+    local writKnown = PricedUnit(row.writID)
+    local matKnown = order and order.item and PricedUnit(order.item)
+    return not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0
+end
+
+-- Force owned writs: prefer owned unfinished writs until the Reputation aim is met.
+-- Returns the reputation those priced writs add.
+local function CommitForcedOwnedWrits(list, goal)
+    if OwnedWritPlanMode() ~= "force" or not list then return 0 end
+    local addedRep = 0
+    for _, row in ipairs(OwnedUnfinishedRows()) do
+        if goal and addedRep >= goal then break end
+        if WritPriceMissing(row) then
+            CommitGapWrit(list, row)
+            MarkForcedOwned(list, row.writID)
+        else
+            CommitWrit(list, row)
+            MarkForcedOwned(list, row.writID)
+            addedRep = addedRep + (row.rep or 0)
+        end
+    end
     return addedRep
+end
+
+-- Profit: prefer owned unfinished writs until the budget is filled.
+local function CommitForcedOwnedProfit(list)
+    if OwnedWritPlanMode() ~= "force" or not list then return end
+    local budget = list.budget
+    for _, row in ipairs(OwnedUnfinishedRows()) do
+        local order = row.order
+        if WritPriceMissing(row) then
+            CommitGapWrit(list, row)
+            MarkForcedOwned(list, row.writID)
+        elseif budget and livePricesOnly then
+            local extras = { [row.writID] = 1, [order.item] = order.count }
+            local nextListed = PreviewListed(list, extras)
+            if nextListed and nextListed <= budget then
+                CommitWrit(list, row)
+                MarkForcedOwned(list, row.writID)
+            end
+        elseif budget then
+            local extras = { [row.writID] = 1, [order.item] = order.count }
+            local units = { [row.writID] = row.writ, [order.item] = row.unit }
+            local nextEst = PreviewEstimate(list, extras, units)
+            if nextEst <= budget then
+                CommitWrit(list, row)
+                MarkForcedOwned(list, row.writID)
+            end
+        else
+            CommitWrit(list, row)
+            MarkForcedOwned(list, row.writID)
+        end
+    end
 end
 
 local function CommitReceipts(list, row, count)
@@ -1078,12 +1137,9 @@ local function ProfitPool()
         local missing = (not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0)
         -- No auction price: show the row, but keep it out of profitable/buffer/budget.
         if missing then
-            -- Force already showed unpriced owned writs as gap rows.
-            if not row.skipped and not (OwnedWritPlanMode() == "force" and WritOwnedUnfinished(order)) then
+            if not row.skipped then
                 gapped[#gapped + 1] = row
             end
-        elseif OwnedWritPlanMode() == "force" and WritOwnedUnfinished(order) then
-            -- Already committed by CommitForcedOwnedWrits.
         else
             local writLive = livePricesOnly and LiveUnit(row.writID) or PlanUnit(row.writID)
             local matLive = livePricesOnly and LiveUnit(order.item) or PlanUnit(order.item)
@@ -1138,7 +1194,7 @@ end
 function ns.PlanProfit(budgetCopper)
     local list = Blank("profit", 0)
     list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
-    CommitForcedOwnedWrits(list)
+    CommitForcedOwnedProfit(list)
     local pool, gapped = ProfitPool()
     if not pool then
         if (list.writs or 0) == 0 then
@@ -1154,7 +1210,7 @@ function ns.PlanProfit(budgetCopper)
         if entry.realNet > 0 then
             local row = entry.row
             local order = row.order
-            if list.byID[row.writID] then
+            if list.byID[row.writID] or (list.forcedOwned and list.forcedOwned[row.writID]) then
                 -- Already forced onto the list.
             elseif Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
                 if budget and livePricesOnly then
@@ -1194,7 +1250,7 @@ end
 function ns.PlanRep(goal)
     local db = ns.db
     local list = Blank("rep", goal)
-    local forcedRep = CommitForcedOwnedWrits(list)
+    local forcedRep = CommitForcedOwnedWrits(list, goal)
     local left = goal - forcedRep
     local candidates, gapped = {}, {}
 
@@ -1914,9 +1970,10 @@ local function AddMissingCounterparts(list)
             local ownedMode = OwnedWritPlanMode()
             -- Ignore: leave unfinished owned writs off, even if a shared material is listed.
             -- Default: pair a paper or material already on the list. Do not pull an owned
-            -- writ the mode did not pick. Force: also add every unfinished owned writ.
+            -- writ the mode did not pick. Reputation / Profit Force already added owned
+            -- writs up to the aim or budget, so do not pull more here.
             local pullOwned = owned and ownedMode ~= "ignore"
-                and (ownedMode == "force" or list.kind ~= "rep" and list.kind ~= "profit")
+                and list.kind ~= "rep" and list.kind ~= "profit"
             if ownedMode == "ignore" and owned then
                 -- skip
             elseif (hasPaper or hasMat or pullOwned) and not WritOutcomePresent(list, writID) then
@@ -2598,7 +2655,7 @@ local function BuildSheet(parent)
     panel.forceOwned:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Force owned writs", 1, 0.82, 0)
-        GameTooltip:AddLine("Put every unfinished writ you already own on this list, even if a crate or another writ would otherwise win.", 1, 1, 1, true)
+        GameTooltip:AddLine("Prefer unfinished writs you already own until the aim is reached. Stop adding owned writs once that aim is satisfied.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     panel.forceOwned:SetScript("OnLeave", function()
