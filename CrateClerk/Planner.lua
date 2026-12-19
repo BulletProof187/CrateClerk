@@ -2265,13 +2265,12 @@ local function BuildSheet(parent)
     title:SetPoint("TOP", 0, -4)
     title:SetText("Plan and buy")
 
-    -- Layout C: segmented modes on line 1; aim, ignore options, and Build list on line 2.
-    local PLAN_SEG_Y = -28
+    -- Mode radios on line 1 (2.1 look); aim, ignore options, and Build list stay on line 2.
+    local PLAN_MODE_Y = -28
     local PLAN_TOOL_Y = -54
     local PLAN_INCLUDE_Y = -80
     local PLAN_HEADER_Y = -106
     local PLAN_LIST_TOP = 124
-    local SEG_H = 22
 
     local aim = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     aim:SetPoint("TOPLEFT", 16, PLAN_TOOL_Y)
@@ -2301,108 +2300,51 @@ local function BuildSheet(parent)
             ns.db.planFavorAim = (goal and goal > 0) and goal or nil
         end
     end
-    local function ApplyGoalKind(kind)
-        if syncing then return end
-        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then return end
-        SaveShownAim()
-        ns.db.goalKind = kind
+    panel.favor = MakeRadio(panel, "Favor", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "favor"
+        end
         panel:Sync()
-    end
-
-    local segBar
-    do
-        local ok, bar = pcall(CreateFrame, "Frame", nil, panel, "BackdropTemplate")
-        segBar = (ok and bar) or CreateFrame("Frame", nil, panel)
-    end
-    segBar:SetPoint("TOPLEFT", 16, PLAN_SEG_Y)
-    segBar:SetPoint("TOPRIGHT", -16, PLAN_SEG_Y)
-    segBar:SetHeight(SEG_H)
-    pcall(function()
-        if not segBar.SetBackdrop then return end
-        segBar:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8x8",
-            edgeFile = "Interface\\Buttons\\WHITE8x8",
-            tile = true,
-            tileSize = 8,
-            edgeSize = 1,
-            insets = { left = 0, right = 0, top = 0, bottom = 0 },
-        })
-        segBar:SetBackdropColor(0.10, 0.09, 0.07, 1)
-        segBar:SetBackdropBorderColor(1, 0.82, 0, 1)
     end)
-    panel.segBar = segBar
-    local segModes = {
-        { kind = "favor", label = "Favor" },
-        { kind = "rep", label = "Reputation" },
-        { kind = "profit", label = "Profit" },
-        { kind = "owned", label = "Owned writs" },
-    }
-    panel.segButtons = {}
-    for i, mode in ipairs(segModes) do
-        local btn = CreateFrame("Button", nil, segBar)
-        btn:SetHeight(SEG_H)
-        local bg = btn:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        btn.bg = bg
-        if i > 1 then
-            local div = btn:CreateTexture(nil, "ARTWORK")
-            div:SetColorTexture(0.29, 0.25, 0.16, 1)
-            div:SetWidth(1)
-            div:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, -2)
-            div:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 2)
-            btn.div = div
+    panel.favor:ClearAllPoints()
+    panel.favor:SetPoint("TOPLEFT", 16, PLAN_MODE_Y)
+    panel.rep = MakeRadio(panel, "Reputation", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "rep"
         end
-        local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        label:SetPoint("CENTER")
-        label:SetText(mode.label)
-        ns.UseQuestFont(label, 11)
-        btn.label = label
-        btn.kind = mode.kind
-        btn:SetScript("OnClick", function()
-            if syncing or (ns.db.goalKind or "favor") == mode.kind then return end
-            ApplyGoalKind(mode.kind)
-        end)
-        if mode.kind == "owned" then
-            btn:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine("Owned writs", 1, 0.82, 0)
-                GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
-                GameTooltip:Show()
-            end)
-            btn:SetScript("OnLeave", function()
-                if GameTooltip then GameTooltip:Hide() end
-            end)
+        panel:Sync()
+    end)
+    panel.rep:ClearAllPoints()
+    panel.rep:SetPoint("LEFT", panel.favor.label, "RIGHT", 6, 0)
+    panel.profit = MakeRadio(panel, "Profit", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "profit"
         end
-        panel.segButtons[i] = { kind = mode.kind, btn = btn, bg = bg, label = label }
-    end
-    local function PaintSegments()
-        local kind = ns.db and ns.db.goalKind or "favor"
-        if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then kind = "favor" end
-        for _, seg in ipairs(panel.segButtons) do
-            local on = seg.kind == kind
-            seg.bg:SetColorTexture(on and 0.35 or 0.10, on and 0.12 or 0.09, on and 0.09 or 0.07, 1)
-            if on then
-                seg.label:SetTextColor(1, 0.82, 0)
-            else
-                seg.label:SetTextColor(0.79, 0.74, 0.61)
-            end
+        panel:Sync()
+    end)
+    panel.profit:ClearAllPoints()
+    panel.profit:SetPoint("LEFT", panel.rep.label, "RIGHT", 6, 0)
+    panel.owned = MakeRadio(panel, "Owned writs", 0, 0, function(on)
+        if on then
+            if not syncing then SaveShownAim() end
+            ns.db.goalKind = "owned"
         end
-    end
-    panel.PaintSegments = PaintSegments
-    local function LayoutSegBar()
-        local w = segBar:GetWidth()
-        if not w or w < 40 then return end
-        local n = #panel.segButtons
-        local segW = w / n
-        for i, seg in ipairs(panel.segButtons) do
-            local btn = seg.btn
-            btn:ClearAllPoints()
-            btn:SetSize(segW, SEG_H)
-            btn:SetPoint("TOPLEFT", segBar, "TOPLEFT", (i - 1) * segW, 0)
-        end
-    end
-    segBar:HookScript("OnSizeChanged", LayoutSegBar)
-    SafeAfter(0, LayoutSegBar)
+        panel:Sync()
+    end)
+    panel.owned:ClearAllPoints()
+    panel.owned:SetPoint("LEFT", panel.profit.label, "RIGHT", 6, 0)
+    panel.owned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Owned writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Show materials for each unfinished Craftsman's Writ item in your bags (one hand-in per title). Finished writs are skipped. Then use Proceed/Buy (or Search all in TSM).", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.owned:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
 
     local build = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     build:SetSize(90, 22)
@@ -2796,6 +2738,10 @@ local function BuildSheet(parent)
         local book = ns.PriceBook()
         local kind = db.goalKind or "favor"
         if kind ~= "favor" and kind ~= "rep" and kind ~= "profit" and kind ~= "owned" then kind = "favor" end
+        self.favor:SetChecked(kind == "favor")
+        self.rep:SetChecked(kind == "rep")
+        self.profit:SetChecked(kind == "profit")
+        self.owned:SetChecked(kind == "owned")
         local rep = kind == "rep"
         local profit = kind == "profit"
         local owned = kind == "owned"
@@ -2834,7 +2780,6 @@ local function BuildSheet(parent)
         self.ignoreBank:SetChecked(db.planIgnoreBank)
         self.restock:SetChecked(db.planRestock)
         self.restock:SetShown(book == "TSM")
-        if self.PaintSegments then self:PaintSegments() end
         if book == "TSM" then
             buyButton:SetText("Search all in TSM")
         else
