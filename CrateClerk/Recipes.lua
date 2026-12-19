@@ -40,6 +40,7 @@ local openMenu
 local LayoutList
 local RefreshDropOptions
 local CloseMenus
+local FillMenu
 local syncingFilters
 local filters = {
     skillLo = "",
@@ -690,8 +691,10 @@ local function PaintDropLabel(drop)
     local values = drop.values or {}
     local sel = drop.store and filters[drop.store]
     local n = SelectedCount(sel, values)
-    if n == 0 or n == #values then
+    if n == #values then
         drop.label:SetText(drop.title)
+    elseif n == 0 then
+        drop.label:SetText("None")
     elseif n == 1 then
         for _, value in ipairs(values) do
             if sel[value] then
@@ -704,27 +707,71 @@ local function PaintDropLabel(drop)
     end
 end
 
-local function FillMenu(drop)
+local function MakeMenuCheck(menu)
+    local row = CreateFrame("CheckButton", nil, menu, "UICheckButtonTemplate")
+    row:SetSize(20, 20)
+    local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("LEFT", row, "RIGHT", 2, 0)
+    text:SetJustifyH("LEFT")
+    ns.UseQuestFont(text, 11)
+    row.text = text
+    return row
+end
+
+local function RefreshOpenMenu(drop)
+    if drop and openMenu == drop.menuFor then FillMenu(drop) end
+end
+
+function FillMenu(drop)
     local menu = sheet.filterMenu
     local values = drop.values or {}
     local sel = filters[drop.store] or {}
     local rowH = 20
+    local n = SelectedCount(sel, values)
+    if not menu.selectAll then
+        menu.selectAll = MakeMenuCheck(menu)
+        menu.selectAll.text:SetText("Select all")
+    end
+    menu.selectAll:ClearAllPoints()
+    menu.selectAll:SetPoint("TOPLEFT", 6, -4)
+    menu.selectAll.store = drop.store
+    menu.selectAll.drop = drop
+    menu.selectAll:SetChecked(n == #values and #values > 0)
+    menu.selectAll:SetScript("OnClick", function(self)
+        local dropRef = self.drop
+        local list = dropRef.values or {}
+        if SelectedCount(filters[self.store], list) == #list then
+            filters[self.store] = {}
+        else
+            filters[self.store] = AllSelected(list)
+        end
+        PaintDropLabel(sheet.slotDrop)
+        PaintDropLabel(sheet.kindDrop)
+        ApplyFilters()
+        RefreshOpenMenu(dropRef)
+    end)
+    menu.selectAll:Show()
+    if not menu.rule then
+        local rule = menu:CreateTexture(nil, "ARTWORK")
+        rule:SetHeight(1)
+        rule:SetColorTexture(0.43, 0.36, 0.21, 0.9)
+        menu.rule = rule
+    end
+    menu.rule:ClearAllPoints()
+    menu.rule:SetPoint("TOPLEFT", 8, -26)
+    menu.rule:SetPoint("TOPRIGHT", -8, -26)
+    menu.rule:Show()
     for i, value in ipairs(values) do
         local row = menu.rows[i]
         if not row then
-            row = CreateFrame("CheckButton", nil, menu, "UICheckButtonTemplate")
-            row:SetSize(20, 20)
-            local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            text:SetPoint("LEFT", row, "RIGHT", 2, 0)
-            text:SetJustifyH("LEFT")
-            ns.UseQuestFont(text, 11)
-            row.text = text
+            row = MakeMenuCheck(menu)
             menu.rows[i] = row
         end
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 6, -4 - (i - 1) * rowH)
+        row:SetPoint("TOPLEFT", 6, -30 - (i - 1) * rowH)
         row.value = value
         row.store = drop.store
+        row.drop = drop
         row:SetChecked(sel[value] and true or false)
         row.text:SetText(FieldLabel(value))
         row:SetScript("OnClick", function(self)
@@ -734,11 +781,12 @@ local function FillMenu(drop)
             PaintDropLabel(sheet.slotDrop)
             PaintDropLabel(sheet.kindDrop)
             ApplyFilters()
+            RefreshOpenMenu(self.drop)
         end)
         row:Show()
     end
     for i = #values + 1, #menu.rows do menu.rows[i]:Hide() end
-    menu:SetSize(150, math.max(8 + #values * rowH, 28))
+    menu:SetSize(160, math.max(34 + #values * rowH, 48))
 end
 
 local function OpenMenu(drop)
@@ -759,27 +807,36 @@ end
 local function MakeDrop(parent, title, store)
     local drop = CreateFrame("Button", nil, parent)
     drop:SetSize(DROP_W, FILTER_H)
-    local bg = drop:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.12, 0.10, 0.07, 0.9)
-    drop.bg = bg
+    local chrome = CreateFrame("EditBox", nil, drop, "InputBoxTemplate")
+    chrome:SetAllPoints()
+    chrome:EnableMouse(false)
+    chrome:SetAutoFocus(false)
+    if chrome.EnableKeyboard then chrome:EnableKeyboard(false) end
+    chrome:SetFrameLevel(drop:GetFrameLevel() + 1)
+    drop.chrome = chrome
+    local face = CreateFrame("Frame", nil, drop)
+    face:SetAllPoints()
+    face:SetFrameLevel(drop:GetFrameLevel() + 2)
+    face:EnableMouse(false)
     drop:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    local label = drop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    label:SetPoint("LEFT", 6, 0)
-    label:SetPoint("RIGHT", -14, 0)
+    local label = face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", 8, 0)
+    label:SetPoint("RIGHT", -16, 0)
     label:SetJustifyH("LEFT")
     ns.UseQuestFont(label, 11)
     drop.label = label
-    local arrow = drop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    arrow:SetPoint("RIGHT", -4, 0)
-    arrow:SetText("v")
-    ns.UseQuestFont(arrow, 10)
+    local arrow = face:CreateTexture(nil, "OVERLAY")
+    arrow:SetAtlas("common-dropdown-a-button")
+    arrow:SetSize(12, 12)
+    arrow:SetPoint("RIGHT", -4, -1)
+    drop.arrow = arrow
     drop.title = title
     drop.store = store
     drop.menuFor = store
     drop:SetScript("OnClick", function(self)
         OpenMenu(self)
     end)
+    PaintDropLabel(drop)
     return drop
 end
 
@@ -923,13 +980,17 @@ local function BuildSheet(parent)
     levelHi:SetPoint("LEFT", levelDash, "RIGHT", 3, 0)
     levelHi.store = "levelHi"
 
+    local slotLabel = MakeFilterLabel(bar, "Slot")
+    slotLabel:SetPoint("LEFT", levelHi, "RIGHT", 8, 0)
     local slotDrop = MakeDrop(bar, "Slot", "slots")
-    slotDrop:SetPoint("LEFT", levelHi, "RIGHT", 6, 0)
+    slotDrop:SetPoint("LEFT", slotLabel, "RIGHT", 4, 0)
+    local kindLabel = MakeFilterLabel(bar, "Type")
+    kindLabel:SetPoint("LEFT", slotDrop, "RIGHT", 8, 0)
     local kindDrop = MakeDrop(bar, "Type", "kinds")
-    kindDrop:SetPoint("LEFT", slotDrop, "RIGHT", 4, 0)
+    kindDrop:SetPoint("LEFT", kindLabel, "RIGHT", 4, 0)
 
     local favorLabel = MakeFilterLabel(bar, "Favor")
-    favorLabel:SetPoint("LEFT", kindDrop, "RIGHT", 6, 0)
+    favorLabel:SetPoint("LEFT", kindDrop, "RIGHT", 8, 0)
     local favorLo = MakeFilterBox(bar, NUM_W, nil, true)
     favorLo:SetPoint("LEFT", favorLabel, "RIGHT", 4, 0)
     favorLo.store = "favorLo"
