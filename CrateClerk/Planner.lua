@@ -1198,6 +1198,10 @@ function ns.PlanRep(goal)
     local left = goal - forcedRep
     local candidates, gapped = {}, {}
 
+    -- Force / Ignore owned writs only make sense with writs on the list.
+    if db.planForceOwnedWrits or db.planIgnoreOwnedWrits then
+        db.planWrits = true
+    end
     if db.planWrits then
         for _, row in ipairs(IncompleteWritRows()) do
             if not list.byID[row.writID] and not (list.forcedOwned and list.forcedOwned[row.writID]) then
@@ -2575,12 +2579,20 @@ local function BuildSheet(parent)
         panel:Refresh()
     end
 
+    local function KeepIncludeWritsOn()
+        if ns.db.planForceOwnedWrits or ns.db.planIgnoreOwnedWrits then
+            ns.db.planWrits = true
+            if panel.writs then panel.writs:SetChecked(true) end
+        end
+    end
+
     panel.forceOwned = MakeCheck(panel, "Force owned writs", 0, 0, function(on)
         ns.db.planForceOwnedWrits = on
         if on then
             ns.db.planIgnoreOwnedWrits = false
             panel.ignoreOwned:SetChecked(false)
         end
+        KeepIncludeWritsOn()
         RebuildOwnedWritPlan()
     end)
     panel.forceOwned:SetScript("OnEnter", function(self)
@@ -2598,6 +2610,7 @@ local function BuildSheet(parent)
             ns.db.planForceOwnedWrits = false
             panel.forceOwned:SetChecked(false)
         end
+        KeepIncludeWritsOn()
         RebuildOwnedWritPlan()
     end)
     panel.ignoreOwned:SetScript("OnEnter", function(self)
@@ -2610,7 +2623,14 @@ local function BuildSheet(parent)
         if GameTooltip then GameTooltip:Hide() end
     end)
 
-    panel.writs = MakeCheck(panel, "Include writs", 16, PLAN_INCLUDE_Y, function(on) ns.db.planWrits = on end)
+    panel.writs = MakeCheck(panel, "Include writs", 16, PLAN_INCLUDE_Y, function(on)
+        if not on and (ns.db.planForceOwnedWrits or ns.db.planIgnoreOwnedWrits) then
+            ns.db.planWrits = true
+            panel.writs:SetChecked(true)
+            return
+        end
+        ns.db.planWrits = on
+    end)
     panel.receipts = MakeCheck(panel, "Include receipts", 140, PLAN_INCLUDE_Y, function(on) ns.db.planReceipts = on end)
     panel.balance = MakeCheck(panel, "Count Favor on hand", 300, PLAN_INCLUDE_Y, function(on) ns.db.planBalance = on end)
     -- aim label kept for Sync show/hide with the goal edit when Everything profitable is on.
@@ -2994,6 +3014,9 @@ local function BuildSheet(parent)
             if self.edit:GetText() ~= goalText then
                 self.edit:SetText(goalText)
             end
+        end
+        if db.planForceOwnedWrits or db.planIgnoreOwnedWrits then
+            db.planWrits = true
         end
         self.writs:SetChecked(db.planWrits)
         -- planWritDupes kept in SavedVariables for compatibility but unused (one-time writs).
