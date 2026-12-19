@@ -361,11 +361,16 @@ function ns.PlanShoppingList(plan)
     if not plan then return names end
     for _, line in ipairs(plan.lines or {}) do
         local buy = line.buy or 0
-        if buy > 0 and not line.skipped then
+        local qty = buy
+        -- Restock: ask TSM for the bag shortfall so it can move bank stock, then buy the rest.
+        if ns.db and ns.db.planRestock then
+            qty = buy + (line.fromBank or 0)
+        end
+        if qty > 0 and not line.skipped and not line.priceGap then
             -- Resolve display/catalog fallback to a live name only at the TSM fill boundary.
             local label = ns.ItemLabel(line.id, line.name)
             if label and label ~= "" and not tostring(label):match("^item:") then
-                names[#names + 1] = { name = label, qty = buy }
+                names[#names + 1] = { name = label, qty = qty }
             end
         end
     end

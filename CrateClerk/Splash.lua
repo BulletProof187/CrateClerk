@@ -6,11 +6,23 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.2.0"] = {
+        "New \"Recipes\" tab lists filterable Merchant's Favor vendor recipes, including both factions' exclusive items.",
+        "When shopping, there are now \"Force owned writs\" and \"Ignore owned writs\" options.",
+        "Profit mode has \"Don't top up\" option, which skips the extra scans that try to fill the rest of the budget.",
+        "Crate and writ tooltips show their relative value rank at a glance.",
+        "On the Writs tab, an uncompleted writ that is in the bank is tinted purple. Open the bank to update this.",
+        "Equipped and/or soulbound items no longer count towards \"owned\" in ledgers and while shopping.",
+        "Sealed writ expected value now accounts for writs you have already finished. Those count as the writ's auction price and no reputation.",
+        "After a Plan scan, if the list already has a writ or its materials, the missing other side is added and correctly calculated.",
+        "Various bug fixes.",
+        "Visual tweaks.",
+    },
     ["2.1.0"] = {
         "More pleasant visuals in style of classic UI.",
         "Turned the \"Buy items for owned writs\" button into the 4th mode in the Plan and Buy tab.",
         "Plan and Buy adds the missing paper or materials for writs you already own part of.",
-        "Plan and Buy shows an estimated net profit when the auction house is closed.",
+        "Plan and Buy shows an estimated net profit when the AH is closed.",
         "Various bug fixes.",
     },
     ["2.0.3"] = {
@@ -389,13 +401,11 @@ local function EnsureSplash()
     frame.heading:SetPoint("TOPLEFT", face, "TOPLEFT", 18, -36)
     frame.heading:SetPoint("TOPRIGHT", face, "TOPRIGHT", -18, -36)
     frame.heading:SetJustifyH("LEFT")
-    if ns.UseQuestFont then ns.UseQuestFont(frame.heading, 14) end
 
     local close = CreateFrame("Button", nil, face, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOMRIGHT", -16, 14)
     close:SetText("Close")
-    if ns.UseButtonFont and close.GetFontString then ns.UseButtonFont(close:GetFontString(), 11) end
     close:SetScript("OnClick", function()
         if frame.hideBox:GetChecked() and ns.db then
             ns.db.splashHideUntil = ns.VersionXYLabel(ns.ADDON_VERSION)

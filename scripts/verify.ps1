@@ -9,9 +9,9 @@ function Ok([string]$msg) { Write-Host "OK:   $msg" -ForegroundColor Green }
 
 $tocPath = Join-Path $addon "CrateClerk.toc"
 $required = @(
-    "CrateClerk.toc", "Catalog.lua", "Core.lua", "Quests.lua", "Search.lua",
+    "CrateClerk.toc", "Catalog.lua", "RecipeCatalog.lua", "Core.lua", "Quests.lua", "Search.lua",
     "NativeScan.lua", "Tips.lua", "Splash.lua", "Window.lua", "Handin.lua",
-    "Planner.lua", "Boot.lua", "Readme.txt", "media\Border.tga",
+    "Planner.lua", "Recipes.lua", "Boot.lua", "Readme.txt", "media\Border.tga",
     "media\HiredWarn.tga", "media\Logo.tga"
 )
 
@@ -100,6 +100,18 @@ foreach ($feature in @(
     "Stamp receipt"
 )) {
     if ($lua -notmatch [regex]::Escape($feature)) { Fail "Feature marker missing: $feature" } else { Ok "Feature marker: $feature" }
+}
+
+$corePath = Join-Path $addon "Core.lua"
+$coreRaw = Get-Content -Raw $corePath
+$slotMatch = [regex]::Match($coreRaw, '(?m)^local function SlotItem\(')
+$walkMatch = [regex]::Match($coreRaw, '(?m)^local function CountInContainers\(')
+if (-not $slotMatch.Success -or -not $walkMatch.Success) {
+    Fail "Core.lua missing SlotItem or CountInContainers"
+} elseif ($walkMatch.Index -lt $slotMatch.Index) {
+    Fail "Core.lua CountInContainers is declared before SlotItem (breaks container walk at load)"
+} else {
+    Ok "Core.lua SlotItem before CountInContainers"
 }
 
 if ($failures.Count -gt 0) {

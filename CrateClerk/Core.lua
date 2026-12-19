@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local floor, format = math.floor, string.format
 
 -- Keep in sync with CrateClerk.toc ## Version (scripts/verify.ps1 checks both).
-ns.ADDON_VERSION = "2.1.0"
+ns.ADDON_VERSION = "2.2.0"
 
 -- Major.minor for splash / "significant update" gating (patch z ignored).
 function ns.VersionXY(version)
@@ -34,13 +34,6 @@ end
 local function ItemInfo(id)
     if GetItemInfo then return GetItemInfo(id) end
     if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(id) end
-end
-
-local function ItemCount(id)
-    if not id then return 0 end
-    if GetItemCount then return GetItemCount(id) or 0 end
-    if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
-    return 0
 end
 
 -- Forever/mainline player bags: backpack 0, bag slots 1..NUM_BAG_SLOTS, then reagent bag.
@@ -95,36 +88,180 @@ function ns.PlayerBagList()
     return list
 end
 
-local function SlotItem(bag, slot)
-    if GetContainerItemID then
-        local ok, itemID = pcall(GetContainerItemID, bag, slot)
-        if ok and itemID then return itemID end
+-- Forever character bank tabs are Enum.BagIndex 6-14. BANK_CONTAINER is nil on
+-- 71542, so BANK_CONTAINER or -1 is the keyring. BankBag_1 is not on this enum.
+function ns.BankBagList()
+    local list = {}
+    local first, last = 6, 14
+    if Enum and Enum.BagIndex then
+        if Enum.BagIndex.CharacterBankTab_1 ~= nil then
+            first = Enum.BagIndex.CharacterBankTab_1
+        end
+        if Enum.BagIndex.CharacterBankTab_9 ~= nil then
+            last = Enum.BagIndex.CharacterBankTab_9
+        end
     end
+    if last < first then last = first end
+    for bag = first, last do
+        list[#list + 1] = bag
+    end
+    return list
+end
+
+local function BagInventorySlot(bagIndex)
+    if C_Container and C_Container.ContainerIDToInventoryID then
+        local ok, inv = pcall(C_Container.ContainerIDToInventoryID, bagIndex)
+        if ok and inv then return inv end
+    end
+    if ContainerIDToInventoryID then
+        local ok, inv = pcall(ContainerIDToInventoryID, bagIndex)
+        if ok and inv then return inv end
+    end
+end
+
+local function InventoryItemID(slot)
+    if slot == nil or not GetInventoryItemID then return nil end
+    return GetInventoryItemID("player", slot)
+end
+
+local function InventoryStack(slot)
+    if slot == 0 and GetInventoryItemCount then
+        local n = GetInventoryItemCount("player", 0)
+        if type(n) == "number" and n > 0 then return n end
+    end
+    return 1
+end
+
+-- Writ papers, sealed writs, receipt, crate items, crate fillings, and writ deliveries.
+function ns.IsWritOwnedCatalogID(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return false end
+    if ns.writByItemID and ns.writByItemID[itemID] then return true end
+    if ns.crateByID and ns.crateByID[itemID] then return true end
+    if itemID == ns.SEALED_WRIT or itemID == ns.RECEIPT_ITEM then return true end
+    if ns.SEALED_WRIT_BY_RANK then
+        for _, info in pairs(ns.SEALED_WRIT_BY_RANK) do
+            if info and info.id == itemID then return true end
+        end
+    end
+    for _, order in ipairs(ns.WRITS or {}) do
+        if order.item == itemID then return true end
+    end
+    for _, crate in ipairs(ns.CRATES or {}) do
+        for _, bundle in ipairs(crate.bundles or {}) do
+            if bundle.id == itemID then return true end
+        end
+    end
+    return false
+end
+
+local function NoteSlottedBag(rows, counts, bagIndex, kind)
+    local inv = BagInventorySlot(bagIndex)
+    if not inv then return end
+    -- Tab 6 inventory slot 64 is Character Bank Tab Bag (DNT), not a player bag.
+    if inv == 64 then return end
+    local id = InventoryItemID(inv)
+    if not id then return end
+    counts[id] = (counts[id] or 0) + 1
+    rows[#rows + 1] = { kind = kind, bag = bagIndex, inv = inv, id = id, count = 1 }
+end
+
+-- Equipped bag items, bank-tab bags, and worn catalog gear. Contents stay in the grids.
+function ns.EquippedOwnedRows()
+    local rows, counts = {}, {}
+    for bag = 1, NUM_BAG_SLOTS or 4 do
+        NoteSlottedBag(rows, counts, bag, "bag")
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag ~= nil then
+        NoteSlottedBag(rows, counts, Enum.BagIndex.ReagentBag, "reagent")
+    else
+        local probe = (NUM_BAG_SLOTS or 4) + ReagentBagCount()
+        if probe > (NUM_BAG_SLOTS or 4) then
+            NoteSlottedBag(rows, counts, probe, "reagent")
+        end
+    end
+    for _, bag in ipairs(ns.BankBagList()) do
+        NoteSlottedBag(rows, counts, bag, "bankbag")
+    end
+    for slot = 0, 19 do
+        local id = InventoryItemID(slot)
+        if id and ns.IsWritOwnedCatalogID(id) then
+            rows[#rows + 1] = {
+                kind = "gear",
+                inv = slot,
+                id = id,
+                count = InventoryStack(slot),
+            }
+        end
+    end
+    return rows, counts
+end
+
+-- Bag items equipped in player/bank container slots (not stacks inside those containers).
+function ns.SlottedContainerItemCounts()
+    local _, counts = ns.EquippedOwnedRows()
+    return counts
+end
+
+local function SlotItem(bag, slot)
     if C_Container and C_Container.GetContainerItemID then
         local ok, itemID = pcall(C_Container.GetContainerItemID, bag, slot)
         if ok and itemID then return itemID end
     end
-    if GetContainerItemInfo then
-        local ok, texture, count, locked, quality, readable, lootable, link, isFiltered, hasNoValue, itemID =
-            pcall(GetContainerItemInfo, bag, slot)
+    if GetContainerItemID then
+        local ok, itemID = pcall(GetContainerItemID, bag, slot)
         if ok and itemID then return itemID end
     end
     if C_Container and C_Container.GetContainerItemInfo then
         local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
         if ok and info and info.itemID then return info.itemID end
     end
+    if GetContainerItemInfo then
+        local ok, texture, count, locked, quality, readable, lootable, link, isFiltered, hasNoValue, itemID =
+            pcall(GetContainerItemInfo, bag, slot)
+        if ok and itemID then return itemID end
+    end
 end
 
 local function SlotStack(bag, slot)
-    if GetContainerItemInfo then
-        local ok, texture, count = pcall(GetContainerItemInfo, bag, slot)
-        if ok and count then return count end
-    end
     if C_Container and C_Container.GetContainerItemInfo then
         local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
         if ok and info then return info.stackCount or 1 end
     end
+    if GetContainerItemInfo then
+        local ok, texture, count = pcall(GetContainerItemInfo, bag, slot)
+        if ok and count then return count end
+    end
     return 1
+end
+
+-- Soulbound writ deliveries cannot be handed in (Forever writ rule, reported).
+-- A missing or secret isBound flag still counts the stack.
+function ns.ContainerSlotBound(bag, slot)
+    if not (C_Container and C_Container.GetContainerItemInfo) then return false end
+    local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+    if not ok or type(info) ~= "table" then return false end
+    local bound = info.isBound
+    if issecretvalue and issecretvalue(bound) then return false end
+    return bound and true or false
+end
+
+local function SkipBoundDelivery(bag, slot, itemID)
+    return ns.writDeliveryByID and ns.writDeliveryByID[itemID] and ns.ContainerSlotBound(bag, slot)
+end
+
+local function CountInContainers(bagList, itemID)
+    itemID = tonumber(itemID)
+    if not itemID or not bagList then return 0 end
+    local total = 0
+    for _, bag in ipairs(bagList) do
+        for slot = 1, SlotCount(bag) do
+            if SlotItem(bag, slot) == itemID and not SkipBoundDelivery(bag, slot, itemID) then
+                total = total + SlotStack(bag, slot)
+            end
+        end
+    end
+    return total
 end
 
 function ns.Say(text)
@@ -304,6 +441,123 @@ function ns.ExpectedValueText(qty, unit, profit, approximate)
     return format("%s %s %s", qty, unit, money)
 end
 
+-- Standard item-name quality ids used for rank bands (Poor gray … Legendary orange).
+-- Live RGB from C_Item.GetItemQualityColor; hex fallback matches the usual name colors.
+local RANK_QUALITY_HEX = {
+    [0] = "9d9d9d",
+    [1] = "ffffff",
+    [2] = "1eff00",
+    [3] = "0070dd",
+    [4] = "a335ee",
+    [5] = "ff8000",
+}
+-- Best band first: orange, purple, blue, green, white, gray.
+local RANK_BAND_QUALITY = { 5, 4, 3, 2, 1, 0 }
+
+local function QualityMarkup(quality)
+    quality = tonumber(quality)
+    if not quality then return "|cffffffff" end
+    if C_Item and C_Item.GetItemQualityColor then
+        local r, g, b = C_Item.GetItemQualityColor(quality)
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return format("|cff%02x%02x%02x",
+                floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5))
+        end
+    end
+    local hex = RANK_QUALITY_HEX[quality]
+    if hex then return "|cff" .. hex end
+    local data = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    if data and data.hex then return data.hex end
+    return "|cffffffff"
+end
+
+local function OrdinalBest(n)
+    n = tonumber(n) or 0
+    local mod100 = n % 100
+    if mod100 >= 11 and mod100 <= 13 then return tostring(n) .. "th" end
+    local mod10 = n % 10
+    if mod10 == 1 then return tostring(n) .. "st" end
+    if mod10 == 2 then return tostring(n) .. "nd" end
+    if mod10 == 3 then return tostring(n) .. "rd" end
+    return tostring(n) .. "th"
+end
+
+-- Split n ranked rows as evenly as possible into six bands. Position 1 is best.
+local function RankBandQuality(pos, n)
+    if not pos or not n or n < 1 then return 1 end
+    local base = floor(n / 6)
+    local extra = n % 6
+    local cursor = 0
+    for band = 1, 6 do
+        local size = base + ((band <= extra) and 1 or 0)
+        cursor = cursor + size
+        if pos <= cursor then return RANK_BAND_QUALITY[band] end
+    end
+    return 0
+end
+
+local function BuildRankMap(entries)
+    table.sort(entries, function(a, b)
+        if a.each ~= b.each then return a.each < b.each end
+        return a.key < b.key
+    end)
+    local n = #entries
+    local map = {}
+    local rank = 1
+    local firstPos = 1
+    for i = 1, n do
+        if i > 1 and entries[i].each ~= entries[i - 1].each then
+            rank = i
+            firstPos = i
+        end
+        map[entries[i].key] = {
+            rank = rank,
+            quality = RankBandQuality(firstPos, n),
+        }
+    end
+    return map
+end
+
+local function ShowRankOn()
+    return not ns.db or ns.db.tipRank ~= false
+end
+
+-- Competition rank by Per favor (crates) or Cost per rep (writs), lowest = 1st.
+-- Skip-ticked rows already have each = nil and stay out of the pool.
+function ns.RankSuffix(kind, key)
+    if not ShowRankOn() or key == nil then return "" end
+    local entries = {}
+    if kind == "crate" then
+        if not ns.CRATES then return "" end
+        for _, crate in ipairs(ns.CRATES) do
+            local row = ns.ScoreCrate(crate)
+            if row.each then
+                entries[#entries + 1] = { key = crate.id, each = row.each }
+            end
+        end
+    elseif kind == "writ" then
+        if not ns.WRITS then return "" end
+        for _, order in ipairs(ns.WRITS) do
+            local row = ns.ScoreWrit(order)
+            local writKey = ns.WritKey(order)
+            if row.each and writKey then
+                entries[#entries + 1] = { key = writKey, each = row.each }
+            end
+        end
+    else
+        return ""
+    end
+    if #entries == 0 then return "" end
+    local info = BuildRankMap(entries)[key]
+    if not info then return "" end
+    return " " .. QualityMarkup(info.quality) .. "(" .. OrdinalBest(info.rank) .. " best)|r"
+end
+
+function ns.WithRank(text, kind, key)
+    text = text or ""
+    return text .. ns.RankSuffix(kind, key)
+end
+
 function ns.Grouped(n)
     local s = tostring(floor((tonumber(n) or 0) + 0.5))
     local out, i = "", #s
@@ -477,21 +731,21 @@ function ns.ScannedPriceOf(itemID)
     return ns.RealNetPriceOf(itemID)
 end
 
--- Bags always. Bank when withBank and the client can count bank items (bank closed is fine).
+-- Count item stacks inside container slots only. Equipped bags, bank-tab bags,
+-- and worn gear are inventory slots, so they stay out of this sum.
+-- Soulbound writ delivery stacks stay out: those copies cannot be handed in.
+-- Bank tab grids return 0 slots while the banker is closed (in game 19 Dec 2026).
 function ns.CountStock(itemID, withBank)
     if not itemID then return 0, 0, 0 end
-    local bags = ItemCount(itemID)
+    local bags = CountInContainers(ns.PlayerBagList(), itemID)
     if not withBank then return bags, 0, 0 end
-    local all = bags
-    if GetItemCount then
-        all = GetItemCount(itemID, true) or bags
-    elseif C_Item and C_Item.GetItemCount then
-        all = C_Item.GetItemCount(itemID, true) or bags
-    else
-        return bags, 0, 0
-    end
-    local bank = math.max(0, all - bags)
+    local bank = CountInContainers(ns.BankBagList(), itemID)
     return bags, bank, 0
+end
+
+function ns.CountOwned(itemID)
+    local bags, bank = ns.CountStock(itemID, true)
+    return (bags or 0) + (bank or 0)
 end
 
 function ns.ItemLabel(itemID, fallback)
@@ -503,7 +757,12 @@ function ns.ItemLabel(itemID, fallback)
 end
 
 function ns.CountItem(itemID)
-    return ItemCount(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return 0 end
+    local ok, walked = pcall(CountInContainers, ns.PlayerBagList(), itemID)
+    if ok and type(walked) == "number" then return walked end
+    -- Do not fall back to GetItemCount: that call counts the equipped bag and worn gear.
+    return 0
 end
 
 function ns.FavorOnHand()
@@ -588,7 +847,7 @@ end
 
 -- Call on tab show / Refresh while the user has not clicked a header this session.
 function ns.EnsureDefaultSort(page)
-    if not (ns.db and page and page ~= "plan") then return end
+    if not (ns.db and page and page ~= "plan" and page ~= "recipes") then return end
     if ns.sortTouched[page] then return end
     ns.db.sort = ns.db.sort or {}
     ns.db.sortAsc = ns.db.sortAsc or {}
@@ -634,7 +893,7 @@ function ns.ScoreCrate(crate)
     row.favor, row.coin = favor, coin
     row.level = ns.RANK[crate.tier].level
     row.rankOrder = ns.RANK[crate.tier].order
-    row.bags = ItemCount(crate.id)
+    row.bags = ns.CountItem(crate.id)
     row.empty = ns.PriceOf(crate.id)
     row.nameKey = (crate.name or ""):lower()
     for _, bundle in ipairs(crate.bundles) do
@@ -747,8 +1006,8 @@ function ns.ScoreWrit(order)
     row.materials = row.unit and row.unit * order.count
     -- Pouch copper comes only from ns.WritCoin (ns.WRIT_COIN). Plan and tips use row.coin.
     row.coin = ns.WritCoin(order.rank)
-    row.writs = row.writID and ItemCount(row.writID) or 0
-    row.items = ItemCount(order.item)
+    row.writs = row.writID and ns.CountItem(row.writID) or 0
+    row.items = ns.CountItem(order.item)
     row.nameKey = (order.label or ""):lower()
     row.trade = (order.trade or ""):lower()
     row.rankOrder = ns.WRIT_RANK[order.rank]
@@ -810,18 +1069,23 @@ function ns.SealedWritRank(itemID)
 end
 
 -- Expected value for a sealed rank writ. Not a writ order: Plan and Buy never see it.
--- Reputation is that rank's fixed writ rep (ns.WRIT_REP), through RepOf like opened writ tips.
--- Money is the mean of ScoreWrit net profit (coin − writ − materials) over every
--- non-skipped writ of that rank. A writ with no AH price for the writ or the material
--- stays out of the mean and sets approximate so the tip can insert ", approx. ".
--- Returns rep, profit (nil when none are priced), approximate. Unknown item → nil.
+-- Incomplete writs keep the current treatment: ScoreWrit net (coin − writ − materials)
+-- and that rank's writ rep through RepOf. Completed writs stay in the mean: money is
+-- the writ paper's market price only, reputation is 0. Skip-ticked writs stay out.
+-- A writ missing the price that treatment needs stays out of the money mean and sets
+-- approximate so the tip can insert ", approx. ". Reputation is the mean of the
+-- non-skipped writs of that rank (0 for completed). Returns rep, profit (nil when
+-- none are priced), approximate. Unknown item → nil.
 function ns.SealedWritExpected(itemID)
     local rank = ns.SealedWritRank(itemID)
     if not rank or not ns.WRITS then return nil end
     local base = ns.WRIT_REP and ns.WRIT_REP[rank]
     if not base then return nil end
-    local rep = ns.RepOf(base)
-    local total, n, approximate = 0, 0, false
+    local rankRep = ns.RepOf(base)
+    local moneyTotal, moneyN = 0, 0
+    local repTotal, repN = 0, 0
+    local approximate = false
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
     for _, order in ipairs(ns.WRITS) do
         if order.rank == rank then
             -- One bad score must not drop the whole line. Artisan hits items the
@@ -830,17 +1094,36 @@ function ns.SealedWritExpected(itemID)
             if not ok or type(row) ~= "table" then
                 approximate = true
             elseif not row.skipped then
-                if row.sum ~= nil then
-                    total = total + row.sum
-                    n = n + 1
+                local done = ns.WritDone and ns.WritDone(order, byWrit)
+                if done then
+                    -- Completed: the opened writ cannot be turned in. Count the
+                    -- paper at its AH price; no coin, materials, or reputation.
+                    if row.writ and row.writ > 0 then
+                        moneyTotal = moneyTotal + row.writ
+                        moneyN = moneyN + 1
+                    else
+                        approximate = true
+                    end
+                    repN = repN + 1
                 else
-                    approximate = true
+                    if row.sum ~= nil then
+                        moneyTotal = moneyTotal + row.sum
+                        moneyN = moneyN + 1
+                    else
+                        approximate = true
+                    end
+                    repTotal = repTotal + (row.rep or rankRep)
+                    repN = repN + 1
                 end
             end
         end
     end
-    if n == 0 then return rep, nil, approximate end
-    return rep, total / n, approximate
+    local rep = rankRep
+    if repN > 0 then
+        rep = HalfEven(repTotal / repN)
+    end
+    if moneyN == 0 then return rep, nil, approximate end
+    return rep, moneyTotal / moneyN, approximate
 end
 
 -- Average Writs-tab Cost per rep for incomplete writs of a sealed-writ rank.
@@ -959,7 +1242,7 @@ function ns.ScoreReceipt(crate, favorEach, favorFrom)
     row.receipt = favorEach and favorEach * ns.RECEIPT_FAVOR
     if crate then
         row.rankOrder = ns.RANK[crate.tier].order
-        row.bags = ItemCount(crate.id)
+        row.bags = ns.CountItem(crate.id)
         row.empty = ns.PriceOf(crate.id)
         row.nameKey = (crate.name or ""):lower()
     end
@@ -992,7 +1275,7 @@ function ns.WalkBags()
     for _, bag in ipairs(ns.PlayerBagList()) do
         for slot = 1, SlotCount(bag) do
             local itemID = SlotItem(bag, slot)
-            if itemID then
+            if itemID and not SkipBoundDelivery(bag, slot, itemID) then
                 local stack = SlotStack(bag, slot)
                 local entry = held[itemID]
                 if not entry then

@@ -12,6 +12,7 @@ local function Fresh()
         tipReward = true,
         tipPrices = false,
         tipMath = false,
+        tipRank = true,
         tipAnyIncompleteWrit = false,
         tintBagBank = true,
         highlightCompletedWrits = false,
@@ -29,6 +30,7 @@ local function Fresh()
         -- News window: include z-patch tabs (2.0.1) when true.
         showMinorPatches = false,
         page = "crates",
+        recipeProf = "Alchemy",
         goal = 100,
         goalKind = "favor",
         planWrits = true,
@@ -36,6 +38,9 @@ local function Fresh()
         planBalance = true,
         planIgnoreBags = true,
         planIgnoreBank = false,
+        planForceOwnedWrits = false,
+        planIgnoreOwnedWrits = false,
+        planSkipMinorGains = false,
         planWritDupes = false,
         planRestock = false,
         nativePrices = {},
@@ -168,7 +173,8 @@ local function Help()
     ns.Say("/clerk tsmdebug - list TSM search boxes")
     ns.Say("/clerk tsmbox <name> - force a TSM search box, or reset")
     ns.Say("/clerk diplomat - probe Legacy Diplomat talent (rank/5)")
-        ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
+    ns.Say("/clerk slotted [itemID] - list equipped bags, bank bags, and writ gear vs the bag walk")
+    ns.Say("Shift-click a row to search the AH (if open) or link it in chat; Ctrl-click links the related item. Use Search all in TSM on Plan for TSM Shopping.")
 end
 
 -- Probe kept: live C_Traits rank vs Options field (ns.DiplomatRank).
@@ -324,6 +330,55 @@ SlashCmdList.CRATECLERK = function(message)
         end
     elseif command == "diplomat" then
         ProbeDiplomat()
+    elseif command == "slotted" then
+        local id = tonumber((rest:match("^(%d+)") or ""))
+        local rows = ns.EquippedOwnedRows and ns.EquippedOwnedRows() or {}
+        local groups = {
+            { key = "bag", title = "Equipped bags:" },
+            { key = "reagent", title = "Equipped reagent bag:" },
+            { key = "bankbag", title = "Bank bags (open the bank to read these):" },
+            { key = "gear", title = "Worn writ catalog gear:" },
+        }
+        for _, group in ipairs(groups) do
+            ns.Say(group.title)
+            local any
+            for _, row in ipairs(rows) do
+                if row.kind == group.key then
+                    any = true
+                    local name = ns.ItemLabel(row.id) or ("item:" .. row.id)
+                    ns.Say(string.format(
+                        "  slot %d: %s x%d (id %d)",
+                        row.inv, name, row.count or 1, row.id
+                    ))
+                end
+            end
+            if not any then ns.Say("  (none)") end
+        end
+        if not id then
+            ns.Say("Optional: /clerk slotted <itemID> compares C_Item.GetItemCount vs the bag walk.")
+            return
+        end
+        local plain, withBank = 0, 0
+        if C_Item and C_Item.GetItemCount then
+            plain = C_Item.GetItemCount(id) or 0
+            withBank = C_Item.GetItemCount(id, true) or 0
+        elseif GetItemCount then
+            plain = GetItemCount(id) or 0
+            withBank = GetItemCount(id, true) or 0
+        end
+        local bags, bank = ns.CountStock(id, true)
+        ns.Say(string.format(
+            "Item %d: GetItemCount=%d bankFlag=%d | walk bags=%d bank=%d total=%d",
+            id, plain, withBank, bags or 0, bank or 0, (bags or 0) + (bank or 0)
+        ))
+        for _, row in ipairs(rows) do
+            if row.id == id then
+                ns.Say(string.format(
+                    "That id is equipped in slot %d (%s) and stays out of the walk.",
+                    row.inv, row.kind
+                ))
+            end
+        end
     else
         Help()
     end
@@ -479,7 +534,7 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
         end)
         C_Timer.After(5, function()
             if ns.PriceBook() == "Native" and not ns.HasNativePrices() then
-                ns.Say("|cffff8a80No saved AH prices yet. Open the auction house and run AH scan, or enable TSM / Auctionator.|r")
+                ns.Say("|cffff8a80No saved AH prices yet. Open the AH and run AH scan, or enable TSM / Auctionator.|r")
             end
             ns.CheckWritsToday(false)
             -- Background writ questID learning (no user slash). Crate questIDs learn in Handin.
@@ -494,6 +549,8 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
             ns.Refresh()
         elseif id and (ns.crateByID[id] or ns.writByItemID[id]) then
             ns.Refresh()
+        elseif id and ns.RecipeCatalogHas and ns.RecipeCatalogHas(id) then
+            if ns.RefreshRecipes then ns.RefreshRecipes() end
         end
     elseif event == "QUEST_COMPLETE" then
         ns.NoteQuestTitle(GetTitleText and GetTitleText() or nil)

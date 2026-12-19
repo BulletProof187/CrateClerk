@@ -375,8 +375,10 @@ local RAW = {
 ns.WRITS = {}
 ns.writByTitle = {}
 ns.writByItemID = {}
+ns.writDeliveryByID = {}
 ns.crateByID = {}
 ns.crateByName = {}
+ns.crateFillByID = {}
 local professions = { "Alchemy", "Blacksmithing", "Engineering", "Leatherworking", "Tailoring" }
 local ranks = { "Journeyman", "Expert", "Artisan" }
 for _, trade in ipairs(professions) do
@@ -396,6 +398,7 @@ for _, trade in ipairs(professions) do
             ns.WRITS[#ns.WRITS + 1] = order
             ns.writByTitle[order.title] = order
             if order.staticID then ns.writByItemID[order.staticID] = order end
+            if order.item then ns.writDeliveryByID[order.item] = true end
         end
     end
 end
@@ -403,6 +406,16 @@ for _, crate in ipairs(ns.CRATES) do
     crate.fullName = "Waylaid Crate: " .. crate.name
     ns.crateByID[crate.id] = crate
     ns.crateByName[crate.fullName] = crate
+    for _, bundle in ipairs(crate.bundles) do
+        if bundle.id then
+            local list = ns.crateFillByID[bundle.id]
+            if not list then
+                list = {}
+                ns.crateFillByID[bundle.id] = list
+            end
+            list[#list + 1] = crate
+        end
+    end
 end
 
 -- Real writ itemID used for skips, done-today, and learned quest bindings.

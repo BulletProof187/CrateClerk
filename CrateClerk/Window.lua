@@ -23,14 +23,22 @@ end
 
 -- green = completed always; yellow/orange/red only when the writ item is in bags
 -- (not bank). Required-item location still drives yellow/orange/red.
+-- purple = writ is in the bank and not in bags. Bank walk is empty while the banker is closed.
 local function WritRowTintKind(order, byWrit, writBags)
     if not order then return nil end
     if ns.WritDone and ns.WritDone(order, byWrit) then return "green" end
-    if not writBags or writBags <= 0 then return nil end
-    local where = ns.WritRequiredItemWhere and ns.WritRequiredItemWhere(order)
-    if where == "bags" then return "yellow" end
-    if where == "bank" then return "orange" end
-    return "red"
+    if writBags and writBags > 0 then
+        local where = ns.WritRequiredItemWhere and ns.WritRequiredItemWhere(order)
+        if where == "bags" then return "yellow" end
+        if where == "bank" then return "orange" end
+        return "red"
+    end
+    local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+    if writID and ns.CountStock then
+        local _, bank = ns.CountStock(writID, true)
+        if (bank or 0) > 0 then return "purple" end
+    end
+    return nil
 end
 
 local PAGES = {
@@ -189,7 +197,11 @@ local function AddCrateTip(tip, row, fromItem)
     if reward then
         -- Profit = coin − (empty + fill) = −row.net (tab Net is cost-signed).
         local profit = row.net ~= nil and -row.net or nil
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit)
+        if ns.WithRank and row.crate then
+            rewardText = ns.WithRank(rewardText, "crate", row.crate.id)
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
         -- Same figure as the Crates Per favor column (gated by tipReward).
         tip:AddDoubleLine("Per favor", (row.net and not row.favor) and UNKNOWN or Money(row.each), 1, 0.82, 0, 1, 1, 1)
     end
@@ -233,7 +245,11 @@ local function AddWritTip(tip, row, fromItem)
     -- Money = Writs Net profit (coin − writ − materials). Signed Coins(..., asProfit).
     -- Show for every writ tip when reward is on (incomplete and completed).
     if reward then
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGap), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.rep, "rep", row.sum, row.ahGap)
+        if ns.WithRank and row.order then
+            rewardText = ns.WithRank(rewardText, "writ", ns.WritKey(row.order))
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
     end
     local writCost = row.writID and ns.Coins(row.writ) or "|cff808080writ not found yet|r"
     local itemCost = row.materials and ns.Coins(row.materials) or "|cff808080no price|r"
@@ -315,6 +331,24 @@ local function OnItemTip(tip, itemID, itemName)
     -- A sealed writ is not that writ order, even if a bag scan mapped the same id.
     if itemID and (sealed or not order) and ns.AddRequiredWritTip then
         ns.AddRequiredWritTip(tip, itemID)
+    end
+
+    -- Fill materials: same crate Net reward (and rank) as the crate item tip.
+    local fillCrates = itemID and ns.crateFillByID and ns.crateFillByID[itemID]
+    if fillCrates and db and db.tipReward and not (itemID and ns.crateByID[itemID]) then
+        for _, crate in ipairs(fillCrates) do
+            local row = ns.ScoreCrate(crate)
+            tip:AddLine(" ")
+            tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
+            local profit = row.net ~= nil and -row.net or nil
+            local rewardText = ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit)
+            if ns.WithRank then
+                rewardText = ns.WithRank(rewardText, "crate", crate.id)
+            end
+            local link = (ns.ItemLink and ns.ItemLink(crate.id, crate.fullName)) or crate.fullName
+            tip:AddDoubleLine(tostring(link), "", 1, 0.92, 0.45, 1, 1, 1)
+            tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
+        end
     end
 
     if db and (db.tipReward or db.tipPrices or db.tipMath or IsShiftKeyDown()) then
@@ -534,7 +568,7 @@ local function CreateOptions()
     local panel = CreateFrame("Frame", "CrateClerkOptions", UIParent, "BasicFrameTemplateWithInset")
     -- Categories stacked top-to-bottom with thin horizontal dividers between them.
     local INNER_W = 312
-    panel:SetSize(340, 700)
+    panel:SetSize(340, 724)
     panel:SetFrameStrata("HIGH")
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
@@ -550,7 +584,7 @@ local function CreateOptions()
         local font = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         font:SetPoint("TOPLEFT", 14, y)
         font:SetText(text)
-        ns.UseQuestFont(font, 13)
+        font:SetTextColor(1, 0.82, 0)
         local rowH = 18
         if hint then
             local grey = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -645,6 +679,17 @@ local function CreateOptions()
     panel.tipPrices = MakeCheck(panel, "Show prices", 160, y, function(on) ns.db.tipPrices = on end)
     y = y - 24
     panel.tipMath = MakeCheck(panel, "Always show the maths", 12, y, function(on) ns.db.tipMath = on end)
+    y = y - 24
+    panel.tipRank = MakeCheck(panel, "Show rank", 12, y, function(on) ns.db.tipRank = on end)
+    panel.tipRank:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Show rank", 1, 1, 1)
+        GameTooltip:AddLine("Adds the rank on crate and writ tooltips based on their relative value.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.tipRank:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
     y = y - 28
 
     AddDivider()
@@ -980,6 +1025,9 @@ function ns.SyncOptions()
     panel.tipReward:SetChecked(db.tipReward)
     panel.tipPrices:SetChecked(db.tipPrices)
     panel.tipMath:SetChecked(db.tipMath)
+    if panel.tipRank then
+        panel.tipRank:SetChecked(db.tipRank ~= false)
+    end
     if panel.tintBagBank then
         panel.tintBagBank:SetChecked(db.tintBagBank ~= false)
     end
@@ -1246,7 +1294,7 @@ local function LayoutHeaders(page)
     end
 end
 
-local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
+local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4, recipes = 5 }
 
 -- Bottom tabs keep CharacterFrameTabButtonTemplate (else PanelTabButtonTemplate).
 -- One shared width. The template font fits "Plan and buy" at 108px; do not let
@@ -1309,9 +1357,9 @@ function ns.UpdateHiredWarn()
     local frame = ns.frame
     local warn = frame and frame.hiredWarn
     if not warn then return end
-    -- Never on Plan and buy; sheet tabs only (Crates / Writs / Receipts).
+    -- Never on Plan and buy or Recipes; sheet tabs only (Crates / Writs / Receipts).
     local page = ns.db and ns.db.page
-    if page == "plan" then
+    if page == "plan" or page == "recipes" then
         warn:Hide()
         return
     end
@@ -1324,16 +1372,17 @@ function ns.Refresh()
     if not (frame and frame:IsShown() and ns.db) then return end
     if ns.UpdateHiredWarn then ns.UpdateHiredWarn() end
     local page = ns.db.page or "crates"
-    if page ~= "plan" and not PAGES[page] then page = "crates" end
+    if page ~= "plan" and page ~= "recipes" and not PAGES[page] then page = "crates" end
     ns.db.page = page
-    if page ~= "plan" and ns.EnsureDefaultSort then ns.EnsureDefaultSort(page) end
+    if page ~= "plan" and page ~= "recipes" and ns.EnsureDefaultSort then ns.EnsureDefaultSort(page) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, PAGE_INDEX[page] or 1) end
 
     local onPlan = page == "plan"
+    local onRecipes = page == "recipes"
     local onWrits, onReceipts = page == "writs", page == "receipts"
-    frame.legend:SetShown(onWrits and not onPlan)
-    frame.receiptNote:SetShown(onReceipts and not onPlan)
-    if frame.clearBtn then frame.clearBtn:SetShown(not onPlan) end
+    frame.legend:SetShown(onWrits and not onPlan and not onRecipes)
+    frame.receiptNote:SetShown(onReceipts and not onPlan and not onRecipes)
+    if frame.clearBtn then frame.clearBtn:SetShown(not onPlan and not onRecipes) end
     local book = ns.PriceBook()
     local nativeEmpty = book == "Native" and not ns.HasNativePrices()
     if frame.scanBtn then
@@ -1346,19 +1395,28 @@ function ns.Refresh()
         local ok, err = pcall(ns.ShowPlanPage, onPlan)
         if not ok then ns.Say("|cffff4040Plan tab error:|r " .. tostring(err)) end
     end
+    if ns.ShowRecipesPage then
+        local ok, err = pcall(ns.ShowRecipesPage, onRecipes)
+        if not ok then ns.Say("|cffff4040Recipes tab error:|r " .. tostring(err)) end
+    end
     if frame.updateBtn then
         if onPlan then
+            frame.updateBtn:SetSize(70, 22)
             frame.updateBtn:SetText("Clear")
+        elseif onRecipes then
+            frame.updateBtn:SetSize(100, 22)
+            frame.updateBtn:SetText("Clear filters")
         else
+            frame.updateBtn:SetSize(70, 22)
             frame.updateBtn:SetText("Update")
         end
     end
     if frame.filterBox then
-        frame.filterBox:SetShown(not onPlan)
+        frame.filterBox:SetShown(not onPlan and not onRecipes)
         SyncFilterHint(frame)
     end
     if frame.showCompleted then
-        frame.showCompleted:SetShown(onWrits and not onPlan)
+        frame.showCompleted:SetShown(onWrits and not onPlan and not onRecipes)
         if onWrits then
             frame.showCompleted:SetChecked(ns.db.showCompletedWrits and true or false)
         end
@@ -1369,6 +1427,7 @@ function ns.Refresh()
         if frame.centerScan then frame.centerScan:Hide() end
         frame.balance:SetText("")
         frame.ready:Hide()
+        if ns.HideRecipesFavorFooter then ns.HideRecipesFavorFooter() end
         if book == "TSM" then
             frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
         elseif book == "Auctionator" then
@@ -1380,6 +1439,34 @@ function ns.Refresh()
         PaintTabs(frame)
         return
     end
+    if onRecipes then
+        grid:Hide()
+        ShowWarning(nil)
+        if frame.centerScan then frame.centerScan:Hide() end
+        if frame.scanBtn then frame.scanBtn:Hide() end
+        if frame.recommend then frame.recommend:Hide() end
+        if frame.bankNote then frame.bankNote:Hide() end
+        if ns.PaintRecipesFavorFooter then
+            ns.PaintRecipesFavorFooter()
+        else
+            frame.balance:SetText("")
+            frame.ready:Hide()
+        end
+        if book == "TSM" then
+            frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
+        elseif book == "Auctionator" then
+            frame.status:SetText("Price source: Auctionator scan")
+        elseif book == "Native" then
+            frame.status:SetText(ns.NativeScanIdleStatus and ns.NativeScanIdleStatus() or "No AH scan yet")
+        end
+        if ns.UpdateHandButton then ns.UpdateHandButton(page) end
+        if ns.UpdateNativeScanUI then ns.UpdateNativeScanUI() end
+        if frame.scanBtn then frame.scanBtn:Hide() end
+        if frame.recommend then frame.recommend:Hide() end
+        PaintTabs(frame)
+        return
+    end
+    if ns.HideRecipesFavorFooter then ns.HideRecipesFavorFooter() end
     if frame.bankNote then frame.bankNote:Hide() end
     grid:Show()
     local cols = PAGES[page]
@@ -1409,19 +1496,26 @@ function ns.Refresh()
 
     local rows, priced
     local favorEach
-    if onWrits then
-        rows, priced = ns.WritRows()
-    elseif onReceipts then
-        rows, priced, favorEach = ns.ReceiptRows()
-    else
-        rows = ns.CrateRows()
-        priced = false
-        for _, row in ipairs(rows) do
-            if row.empty or row.best then
-                priced = true
-                break
+    local rowsOk, rowsErr = pcall(function()
+        if onWrits then
+            rows, priced = ns.WritRows()
+        elseif onReceipts then
+            rows, priced, favorEach = ns.ReceiptRows()
+        else
+            rows = ns.CrateRows()
+            priced = false
+            for _, row in ipairs(rows) do
+                if row.empty or row.best then
+                    priced = true
+                    break
+                end
             end
         end
+    end)
+    if not rowsOk then
+        rows = {}
+        priced = false
+        if ns.Say then ns.Say("|cffff4040Sheet rows error:|r " .. tostring(rowsErr)) end
     end
     if book == "Native" then
         priced = ns.HasNativePrices()
@@ -1432,12 +1526,15 @@ function ns.Refresh()
         blocked = "Please open the AH and make the first scan. The item prices will be scanned and saved for later reference. However, either TradeSkillMaster or Auctionator addon is recommended."
     elseif not priced then
         if book == "TSM" then
-            blocked = "TSM is loaded and has no prices yet. Sync the desktop app, or scan the auction house. Disable TSM to use CrateClerk's AH scan."
+            blocked = "TSM is loaded and has no prices yet. Sync the desktop app, or scan the AH. Disable TSM to use CrateClerk's AH scan."
         elseif book == "Auctionator" then
             blocked = "Auctionator has no prices yet. Run a full auction scan. Disable Auctionator to use CrateClerk's AH scan."
         end
     elseif onWrits and #rows == 0 then
         blocked = "No writs have an auction price yet. Untick Auction-listed writs only in Options."
+    end
+    if ns.db.debug and ns.Say then
+        ns.Say(string.format("Refresh %s: %d row(s)%s", page, #rows, blocked and " (blocked)" or ""))
     end
     ShowWarning(blocked)
     if frame.centerScan then
@@ -1721,12 +1818,14 @@ function ns.BuildWindow()
         yellow = { 1.00, 0.92, 0.18 },
         orange = { 1.00, 0.55, 0.08 },
         red = { 0.95, 0.22, 0.22 },
+        purple = { 0.64, 0.21, 0.93 },
     }
     local legend = {
         { "green", "Completed" },
         { "yellow", "Item in bags" },
         { "orange", "Item in bank" },
         { "red", "Item missing" },
+        { "purple", "Writ in bank" },
     }
     local previous
     for _, entry in ipairs(legend) do
@@ -1759,7 +1858,7 @@ function ns.BuildWindow()
     filter:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     filter:SetScript("OnTextChanged", function()
         SyncFilterHint(frame)
-        if ns.db and ns.db.page ~= "plan" then ns.Refresh() end
+        if ns.db and ns.db.page ~= "plan" and ns.db.page ~= "recipes" then ns.Refresh() end
     end)
     filter:SetScript("OnEditFocusGained", function() SyncFilterHint(frame) end)
     filter:SetScript("OnEditFocusLost", function() SyncFilterHint(frame) end)
@@ -1878,6 +1977,8 @@ function ns.BuildWindow()
     update:SetScript("OnClick", function()
         if ns.db and ns.db.page == "plan" then
             if ns.ClearPlanList then ns.ClearPlanList() end
+        elseif ns.db and ns.db.page == "recipes" then
+            if ns.ClearRecipeFilters then ns.ClearRecipeFilters() end
         else
             ns.Refresh()
         end
@@ -1893,6 +1994,12 @@ function ns.BuildWindow()
         if frame.options:IsShown() then frame.options:Hide() else frame.options:Show() end
     end)
     frame.optionsBtn = options
+
+    frame.recipeFavor = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    frame.recipeFavor:SetPoint("BOTTOMRIGHT", options, "BOTTOMLEFT", -10, -10)
+    frame.recipeFavor:SetJustifyH("RIGHT")
+    ns.UseQuestFont(frame.recipeFavor, 12)
+    frame.recipeFavor:Hide()
 
     local clear = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     clear:SetSize(90, 22)
@@ -1922,15 +2029,15 @@ function ns.BuildWindow()
     frame.recommend:Hide()
 
     frame.tabs = {}
-    frame.numTabs = 4
+    frame.numTabs = 5
     local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
     tabHost:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
     tabHost:SetFrameLevel(math.max((frame:GetFrameLevel() or 1) - 8, 0))
     tabHost:Hide()
     frame.tabHost = tabHost
-    local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
-    local keys = { "crates", "writs", "receipts", "plan" }
-    for i = 1, 4 do
+    local names = { "Crates", "Writs", "Receipts", "Plan and buy", "Recipes" }
+    local keys = { "crates", "writs", "receipts", "plan", "recipes" }
+    for i = 1, 5 do
         local ok, tab = pcall(CreateFrame, "Button", "CrateClerkFrameTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
             tab = CreateFrame("Button", "CrateClerkFrameTab" .. i, tabHost, "PanelTabButtonTemplate")
@@ -1954,7 +2061,7 @@ function ns.BuildWindow()
         tab:SetSize(frame.mainTabWidth, MAIN_TAB_H)
         frame.tabs[i] = tab
     end
-    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, 4) end
+    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, 5) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, 1) end
     PaintTabs(frame)
 

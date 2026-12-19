@@ -16,6 +16,8 @@ ns.WRIT_TINT = {
     yellow = { 1.00, 0.92, 0.18, ALPHA },
     orange = { 1.00, 0.55, 0.08, ALPHA },
     red = { 0.95, 0.22, 0.22, ALPHA },
+    -- Writs-tab row / legend only. Bag and bank writ icons stay on the 4-state tints.
+    purple = { 0.64, 0.21, 0.93, ALPHA },
 }
 local GREEN = ns.WRIT_TINT.green
 local YELLOW = ns.WRIT_TINT.yellow
@@ -557,7 +559,11 @@ local function AddWritPriceDoubleLine(tip, order)
     -- was not found (ahGapItem); both missing uses the shared "neither" line.
     if ns.db and ns.db.tipReward and ns.ScoreWrit and ns.NetRewardText then
         local row = ns.ScoreWrit(order)
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGapItem), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.rep, "rep", row.sum, row.ahGapItem)
+        if ns.WithRank then
+            rewardText = ns.WithRank(rewardText, "writ", writID)
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
     end
 end
 
