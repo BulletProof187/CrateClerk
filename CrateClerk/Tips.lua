@@ -16,6 +16,8 @@ ns.WRIT_TINT = {
     yellow = { 1.00, 0.92, 0.18, ALPHA },
     orange = { 1.00, 0.55, 0.08, ALPHA },
     red = { 0.95, 0.22, 0.22, ALPHA },
+    -- Writs-tab row / legend only. Bag and bank writ icons stay on the 4-state tints.
+    purple = { 0.64, 0.21, 0.93, ALPHA },
 }
 local GREEN = ns.WRIT_TINT.green
 local YELLOW = ns.WRIT_TINT.yellow

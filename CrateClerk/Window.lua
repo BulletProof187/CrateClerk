@@ -23,14 +23,22 @@ end
 
 -- green = completed always; yellow/orange/red only when the writ item is in bags
 -- (not bank). Required-item location still drives yellow/orange/red.
+-- purple = writ is in the bank and not in bags. Bank walk is empty while the banker is closed.
 local function WritRowTintKind(order, byWrit, writBags)
     if not order then return nil end
     if ns.WritDone and ns.WritDone(order, byWrit) then return "green" end
-    if not writBags or writBags <= 0 then return nil end
-    local where = ns.WritRequiredItemWhere and ns.WritRequiredItemWhere(order)
-    if where == "bags" then return "yellow" end
-    if where == "bank" then return "orange" end
-    return "red"
+    if writBags and writBags > 0 then
+        local where = ns.WritRequiredItemWhere and ns.WritRequiredItemWhere(order)
+        if where == "bags" then return "yellow" end
+        if where == "bank" then return "orange" end
+        return "red"
+    end
+    local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+    if writID and ns.CountStock then
+        local _, bank = ns.CountStock(writID, true)
+        if (bank or 0) > 0 then return "purple" end
+    end
+    return nil
 end
 
 local PAGES = {
@@ -1731,12 +1739,14 @@ function ns.BuildWindow()
         yellow = { 1.00, 0.92, 0.18 },
         orange = { 1.00, 0.55, 0.08 },
         red = { 0.95, 0.22, 0.22 },
+        purple = { 0.64, 0.21, 0.93 },
     }
     local legend = {
         { "green", "Completed" },
         { "yellow", "Item in bags" },
         { "orange", "Item in bank" },
         { "red", "Item missing" },
+        { "purple", "Writ in bank" },
     }
     local previous
     for _, entry in ipairs(legend) do
