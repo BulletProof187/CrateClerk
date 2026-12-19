@@ -36,6 +36,8 @@ local function Fresh()
         planBalance = true,
         planIgnoreBags = true,
         planIgnoreBank = false,
+        planForceOwnedWrits = false,
+        planIgnoreOwnedWrits = false,
         planWritDupes = false,
         planRestock = false,
         nativePrices = {},

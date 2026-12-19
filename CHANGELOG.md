@@ -4,7 +4,8 @@
 
 ### Features
 - Plan and Buy **Owned writs** is a fourth mode (`Planner.lua` radio, `CrateClerkDB.goalKind` = `"owned"`), not the old **Buy items for owned writs** button. It still builds materials for each unfinished owned writ once. The hover title matches. Readme uses the same name.
-- After a scan finishes, a list that already has a writ paper, its material, or an owned incomplete writ also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out.
+- Plan Reputation and Profit: square checkboxes **Force owned writs** and **Ignore owned writs** (`CrateClerkDB.planForceOwnedWrits` / `planIgnoreOwnedWrits`, both default off, mutually exclusive). Force puts every unfinished owned writ on the list. Ignore leaves those writs off and fills the aim or budget without them. Neither checked keeps the mode pick; owned writs appear only when that pick includes them.
+- After a scan finishes, a list that already has a writ paper or its material also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out. Owned incomplete writs are pulled in only when **Force owned writs** is on (Reputation / Profit) or in Owned writs mode.
 - With the auction house closed, Plan and Buy shows **Estimate net profit** / **Estimate net loss** from the Estimate column (`Planner.lua` `EstimateNet`, coin minus each part's `line.unit`). RoI uses that same cost. A live scan with the auction house open still shows **Real net**. Real net and Listed now are not filled from saved prices while the auction house is closed.
 
 ### Changes
@@ -23,6 +24,7 @@
 - The native full-scan cooldown starts when the replicate dump arrives (`REPLICATE_ITEM_LIST_UPDATE` sets `nativeReplicateAt`), not when the request is sent. A timeout or a failed call does not lock replicate for 15 minutes.
 - Plan Favor no longer adds writ papers or writ delivery items after the scan (`Planner.lua` `AddMissingCounterparts` skips `kind == "favor"`). Writs give no Favor; crate fillings can share itemIDs with writ deliveries.
 - Plan Favor: if the chosen crate or its filling is missing from the AH or listed short, the remainder is filled with the next best crate and that crate's fillings (`Planner.lua` `FavorListed` / `FavorFillShort` / `AddFavor`).
+- Plan **Ignore bank** now counts bank stock in Reputation and Profit room checks for every price book, matching Have / Buy (`Planner.lua` `Owned`). **Restock** now raises Search all in TSM quantities by the bank pull (`Search.lua` `PlanShoppingList`).
 
 ### Internal / tooling
 - Removed unused `ns.NOTARIZED_LABEL`, `ns.DB`, `ns.WritQuestInLog`, `ns.TradeQuestID`, and `ns.IsHighValueWrit`. Bag sparkle still reads the saved sparkle settings. Dropped leftover Plan `steps` strings the 2.0.3 window already did not show. Dropped unused `nativeScanDone`.

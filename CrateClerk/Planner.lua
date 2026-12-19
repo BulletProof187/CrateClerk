@@ -631,7 +631,8 @@ local function AddGapLine(list, itemID, count, name, why, gap)
 end
 
 local function Owned(itemID)
-    local withBank = not ns.db.planIgnoreBank and ns.PriceBook() == "TSM"
+    -- Match FinishPlan: bank counts whenever Ignore bank is off, for every price book.
+    local withBank = not ns.db.planIgnoreBank
     local bags, bank = ns.CountStock(itemID, withBank)
     if ns.db.planIgnoreBags then bags = 0 end
     if ns.db.planIgnoreBank then bank = 0 end
@@ -942,15 +943,34 @@ local function PreviewListed(list, extras)
     return total
 end
 
+-- Reputation / Profit only. Favor and Owned writs ignore these flags.
+-- "force" and "ignore" cannot both be on.
+local function OwnedWritPlanMode()
+    local db = ns.db
+    if not db then return "default" end
+    local kind = db.goalKind
+    if kind ~= "rep" and kind ~= "profit" then return "default" end
+    if db.planForceOwnedWrits then return "force" end
+    if db.planIgnoreOwnedWrits then return "ignore" end
+    return "default"
+end
+
+local function WritOwnedUnfinished(order, byWrit)
+    return order and ns.OwnsIncompleteWrit and ns.OwnsIncompleteWrit(order, byWrit) or false
+end
+
 -- Incomplete Craftsman's Writs only (permanent quest flag). Used by Rep / Everything profitable.
 local function IncompleteWritRows()
     local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
+    local ignoreOwned = OwnedWritPlanMode() == "ignore"
     local rows = {}
     for _, order in ipairs(ns.WRITS or {}) do
         if not ns.WritDone(order, byWrit) then
-            local row = ns.ScoreWrit(order)
-            if row.writID then
-                rows[#rows + 1] = row
+            if not (ignoreOwned and WritOwnedUnfinished(order, byWrit)) then
+                local row = ns.ScoreWrit(order)
+                if row.writID then
+                    rows[#rows + 1] = row
+                end
             end
         end
     end
@@ -999,6 +1019,36 @@ local function AppendGapWrits(list, rows)
     end
 end
 
+-- Force owned writs: every unfinished owned writ goes on the list first.
+-- Returns the reputation those priced writs add.
+local function CommitForcedOwnedWrits(list)
+    if OwnedWritPlanMode() ~= "force" or not list then return 0 end
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
+    local seen, addedRep = {}, 0
+    for _, order in ipairs(ns.WRITS or {}) do
+        local writID = ns.WritItemID and ns.WritItemID(order) or ns.WritKey(order)
+        if writID and not seen[writID] and not ns.WritDone(order, byWrit)
+            and not (ns.IsSkipped and ns.IsSkipped("writs", writID))
+            and WritOwnedUnfinished(order, byWrit) then
+            seen[writID] = true
+            list.forcedOwned = list.forcedOwned or {}
+            list.forcedOwned[writID] = true
+            local row = ns.ScoreWrit and ns.ScoreWrit(order)
+            if row and row.writID and not row.skipped then
+                local writKnown = PricedUnit(row.writID)
+                local matKnown = order.item and PricedUnit(order.item)
+                if not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0 then
+                    CommitGapWrit(list, row)
+                else
+                    CommitWrit(list, row)
+                    addedRep = addedRep + (row.rep or 0)
+                end
+            end
+        end
+    end
+    return addedRep
+end
+
 local function CommitReceipts(list, row, count)
     if count <= 0 then return end
     local crate = row.crate
@@ -1028,7 +1078,12 @@ local function ProfitPool()
         local missing = (not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0)
         -- No auction price: show the row, but keep it out of profitable/buffer/budget.
         if missing then
-            if not row.skipped then gapped[#gapped + 1] = row end
+            -- Force already showed unpriced owned writs as gap rows.
+            if not row.skipped and not (OwnedWritPlanMode() == "force" and WritOwnedUnfinished(order)) then
+                gapped[#gapped + 1] = row
+            end
+        elseif OwnedWritPlanMode() == "force" and WritOwnedUnfinished(order) then
+            -- Already committed by CommitForcedOwnedWrits.
         else
             local writLive = livePricesOnly and LiveUnit(row.writID) or PlanUnit(row.writID)
             local matLive = livePricesOnly and LiveUnit(order.item) or PlanUnit(order.item)
@@ -1083,9 +1138,12 @@ end
 function ns.PlanProfit(budgetCopper)
     local list = Blank("profit", 0)
     list.budget = (budgetCopper and budgetCopper > 0) and budgetCopper or nil
+    CommitForcedOwnedWrits(list)
     local pool, gapped = ProfitPool()
     if not pool then
-        list.warnings[#list.warnings + 1] = "No profitable writs"
+        if (list.writs or 0) == 0 then
+            list.warnings[#list.warnings + 1] = "No profitable writs"
+        end
         AppendGapWrits(list, gapped)
         return list
     end
@@ -1096,7 +1154,9 @@ function ns.PlanProfit(budgetCopper)
         if entry.realNet > 0 then
             local row = entry.row
             local order = row.order
-            if Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
+            if list.byID[row.writID] then
+                -- Already forced onto the list.
+            elseif Room(list, row.writID) >= 1 and Room(list, order.item) >= order.count then
                 if budget and livePricesOnly then
                     local extras = { [row.writID] = 1, [order.item] = order.count }
                     local nextListed = PreviewListed(list, extras)
@@ -1134,20 +1194,23 @@ end
 function ns.PlanRep(goal)
     local db = ns.db
     local list = Blank("rep", goal)
-    local left = goal
+    local forcedRep = CommitForcedOwnedWrits(list)
+    local left = goal - forcedRep
     local candidates, gapped = {}, {}
 
     if db.planWrits then
         for _, row in ipairs(IncompleteWritRows()) do
-            local order = row.order
-            local writKnown = PricedUnit(row.writID)
-            local matKnown = PricedUnit(order.item)
-            local missing = (not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0)
-            if missing then
-                -- Rep reward must not fill the goal or the goal×1.20 scan buffer.
-                if not row.skipped then gapped[#gapped + 1] = row end
-            elseif row.each then
-                candidates[#candidates + 1] = { kind = "writ", each = row.each, rep = row.rep, row = row }
+            if not list.byID[row.writID] and not (list.forcedOwned and list.forcedOwned[row.writID]) then
+                local order = row.order
+                local writKnown = PricedUnit(row.writID)
+                local matKnown = PricedUnit(order.item)
+                local missing = (not writKnown or writKnown <= 0 or not matKnown or matKnown <= 0)
+                if missing then
+                    -- Rep reward must not fill the goal or the goal×1.20 scan buffer.
+                    if not row.skipped then gapped[#gapped + 1] = row end
+                elseif row.each then
+                    candidates[#candidates + 1] = { kind = "writ", each = row.each, rep = row.rep, row = row }
+                end
             end
         end
     end
@@ -1181,7 +1244,7 @@ function ns.PlanRep(goal)
     end)
 
     local scanTarget = goal * PLAN_SCAN_BUFFER
-    local pool, got, used = {}, 0, {}
+    local pool, got, used = {}, forcedRep, {}
     for _, cand in ipairs(candidates) do
         if got >= scanTarget then break end
         if cand.kind == "writ" then
@@ -1844,7 +1907,15 @@ local function AddMissingCounterparts(list)
             local hasPaper = list.byID[writID] ~= nil
             local hasMat = list.byID[order.item] ~= nil
             local owned = ns.OwnsIncompleteWrit and ns.OwnsIncompleteWrit(order, byWrit)
-            if (hasPaper or hasMat or owned) and not WritOutcomePresent(list, writID) then
+            local ownedMode = OwnedWritPlanMode()
+            -- Ignore: leave unfinished owned writs off, even if a shared material is listed.
+            -- Default: pair a paper or material already on the list. Do not pull an owned
+            -- writ the mode did not pick. Force: also add every unfinished owned writ.
+            local pullOwned = owned and ownedMode ~= "ignore"
+                and (ownedMode == "force" or list.kind ~= "rep" and list.kind ~= "profit")
+            if ownedMode == "ignore" and owned then
+                -- skip
+            elseif (hasPaper or hasMat or pullOwned) and not WritOutcomePresent(list, writID) then
                 local row = ns.ScoreWrit and ns.ScoreWrit(order)
                 if row and row.writID and not row.skipped then
                     local missing = false
@@ -2462,7 +2533,10 @@ local function BuildSheet(parent)
     panel.ignoreBank = MakeCheck(panel, "Ignore bank", 0, 0, function(on) ApplyIgnore("planIgnoreBank", on) end)
     panel.ignoreBank:ClearAllPoints()
     panel.ignoreBank:SetPoint("LEFT", panel.ignore.label, "RIGHT", 10, 0)
-    panel.restock = MakeCheck(panel, "Restock", 0, 0, function(on) ns.db.planRestock = on end)
+    panel.restock = MakeCheck(panel, "Restock", 0, 0, function(on)
+        ns.db.planRestock = on
+        if RefreshBuy then RefreshBuy() end
+    end)
     panel.restock:ClearAllPoints()
     panel.restock:SetPoint("LEFT", panel.ignoreBank.label, "RIGHT", 10, 0)
     panel.restock:SetScript("OnEnter", function(self)
@@ -2472,6 +2546,67 @@ local function BuildSheet(parent)
         GameTooltip:Show()
     end)
     panel.restock:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
+    local function RebuildOwnedWritPlan()
+        if not plan then return end
+        local kind = plan.kind
+        if kind ~= "rep" and kind ~= "profit" then return end
+        local fromBuild = plan.fromBuild
+        local scanned = plan.scanned
+        local pricedLive = plan.pricedLive
+        local pending = plan.budgetFillPending
+        local budget = plan.budget
+        plan = ns.BuildPlan()
+        plan.fromBuild = fromBuild
+        plan.pricedLive = pricedLive
+        plan.budgetFillPending = pending
+        if budget then plan.budget = budget end
+        plan.scanned = scanned
+        if scanned then
+            ApplyLive(plan)
+            if AddMissingCounterparts(plan) then
+                ns.FinishPlan(plan)
+                plan.scanned = true
+                ApplyLive(plan)
+            end
+        end
+        panel:Refresh()
+    end
+
+    panel.forceOwned = MakeCheck(panel, "Force owned writs", 0, 0, function(on)
+        ns.db.planForceOwnedWrits = on
+        if on then
+            ns.db.planIgnoreOwnedWrits = false
+            panel.ignoreOwned:SetChecked(false)
+        end
+        RebuildOwnedWritPlan()
+    end)
+    panel.forceOwned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Force owned writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Put every unfinished writ you already own on this list, even if a crate or another writ would otherwise win.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.forceOwned:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    panel.ignoreOwned = MakeCheck(panel, "Ignore owned writs", 0, 0, function(on)
+        ns.db.planIgnoreOwnedWrits = on
+        if on then
+            ns.db.planForceOwnedWrits = false
+            panel.forceOwned:SetChecked(false)
+        end
+        RebuildOwnedWritPlan()
+    end)
+    panel.ignoreOwned:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Ignore owned writs", 1, 0.82, 0)
+        GameTooltip:AddLine("Leave unfinished writs you already own off this list, and fill the aim or budget without them.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.ignoreOwned:SetScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
     end)
 
@@ -2868,6 +3003,21 @@ local function BuildSheet(parent)
         self.ignoreBank:SetChecked(db.planIgnoreBank)
         self.restock:SetChecked(db.planRestock)
         self.restock:SetShown(book == "TSM")
+        if db.planForceOwnedWrits and db.planIgnoreOwnedWrits then
+            db.planIgnoreOwnedWrits = false
+        end
+        local showOwnedOpts = rep or profit
+        self.forceOwned:SetShown(showOwnedOpts)
+        self.ignoreOwned:SetShown(showOwnedOpts)
+        self.forceOwned:SetChecked(db.planForceOwnedWrits)
+        self.ignoreOwned:SetChecked(db.planIgnoreOwnedWrits)
+        if showOwnedOpts then
+            local anchor = (book == "TSM") and self.restock.label or self.ignoreBank.label
+            self.forceOwned:ClearAllPoints()
+            self.forceOwned:SetPoint("LEFT", anchor, "RIGHT", 10, 0)
+            self.ignoreOwned:ClearAllPoints()
+            self.ignoreOwned:SetPoint("LEFT", self.forceOwned.label, "RIGHT", 10, 0)
+        end
         if book == "TSM" then
             buyButton:SetText("Search all in TSM")
         else
