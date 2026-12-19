@@ -1,20 +1,19 @@
 -- Recipes tab: Merchant's Favor vendor lists as a scrolling table, grouped by standing.
 -- Left profession labels are text buttons (not bottom-tab art). Both factions' exclusive
 -- items stay on the list, with Alliance only / Horde only marks.
+-- Columns, left to right: skill, recipe (icon + name), level, slot, armor or weapon type.
+-- No column titles. Each column is only as wide as its widest entry on the open list.
 local ADDON, ns = ...
 
 local SIDE_W = 132
 local ROW_H = 22
 local HEAD_H = 18
 local RULE_H = 10
-local COLHEAD_H = 18
 local ICON = 18
-local SKILL_W = 36
-local LEVEL_W = 32
-local SLOT_W = 108
-local ARMOR_W = 52
+local GAP = 8
 local ONLY_W = 92
 local SCROLL_W = 28
+local LEFT_PAD = 4
 
 local REP_ORDER = { "Friendly", "Honored", "Revered", "Exalted" }
 local NONE_LABEL = "No standing required"
@@ -23,7 +22,6 @@ local ALLIANCE_RGB = { 0.29, 0.64, 1.00 }
 local HORDE_RGB = { 1.00, 0.35, 0.35 }
 local ALLIANCE_WASH = { 0.16, 0.43, 0.82, 0.18 }
 local HORDE_WASH = { 0.75, 0.16, 0.16, 0.18 }
-local COL_GOLD = { 1, 0.82, 0 }
 local CELL_DIM = { 0.78, 0.71, 0.54 }
 
 local sheet
@@ -49,11 +47,20 @@ local function ItemTexture(itemID)
     return "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 
-local function ShowItemTip(row)
-    local rec = row and row.record
+local function RecipeName(rec)
+    if not rec then return "" end
+    return (ns.ItemLabel and ns.ItemLabel(rec.id, rec.name)) or rec.name or ""
+end
+
+local function LevelText(level)
+    if not level then return "" end
+    return tostring(level) .. " lvl"
+end
+
+local function ShowItemTip(owner, rec)
     if not rec then return end
-    tipRow = row
-    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    tipRow = owner
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     local shown = false
     if GameTooltip.SetItemByID then
         shown = pcall(GameTooltip.SetItemByID, GameTooltip, rec.id)
@@ -129,13 +136,48 @@ local function BuildDisplay(prof)
     return display
 end
 
+local function Measure(text)
+    local fs = sheet.measure
+    fs:SetText(text or "")
+    return fs:GetStringWidth() or 0
+end
+
+local function ColumnWidths(display)
+    local skillW, recipeW, levelW, slotW, kindW = 0, 0, 0, 0, 0
+    for _, entry in ipairs(display) do
+        if entry.kind == "row" then
+            local rec = entry.rec
+            if rec.skill then
+                local w = Measure(tostring(rec.skill))
+                if w > skillW then skillW = w end
+            end
+            local nameW = Measure(RecipeName(rec))
+            local recW = ICON + 6 + nameW
+            if recW > recipeW then recipeW = recW end
+            if rec.level then
+                local w = Measure(LevelText(rec.level))
+                if w > levelW then levelW = w end
+            end
+            if rec.slot and rec.slot ~= "" then
+                local w = Measure(rec.slot)
+                if w > slotW then slotW = w end
+            end
+            if rec.armor and rec.armor ~= "" then
+                local w = Measure(rec.armor)
+                if w > kindW then kindW = w end
+            end
+        end
+    end
+    return skillW, recipeW, levelW, slotW, kindW
+end
+
 local function EnsureHead(index)
     local head = sheet.heads[index]
     if head then return head end
     head = sheet.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetJustifyH("LEFT")
     ns.UseQuestFont(head, 12)
-    head:SetTextColor(COL_GOLD[1], COL_GOLD[2], COL_GOLD[3])
+    head:SetTextColor(1, 0.82, 0)
     sheet.heads[index] = head
     return head
 end
@@ -150,9 +192,8 @@ local function EnsureRule(index)
     return rule
 end
 
-local function MakeCell(row, width, justify)
+local function MakeCell(row, justify)
     local font = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    font:SetWidth(width)
     font:SetJustifyH(justify or "LEFT")
     font:SetWordWrap(false)
     ns.UseQuestFont(font, 12)
@@ -172,53 +213,107 @@ local function EnsureRow(index)
     row.wash = wash
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
-    local skill = MakeCell(row, SKILL_W, "RIGHT")
-    skill:SetPoint("LEFT", 4, 0)
-    row.skill = skill
-
-    local level = MakeCell(row, LEVEL_W, "RIGHT")
-    level:SetPoint("LEFT", skill, "RIGHT", 6, 0)
-    row.level = level
-
-    local slot = MakeCell(row, SLOT_W, "LEFT")
-    slot:SetPoint("LEFT", level, "RIGHT", 8, 0)
-    row.slot = slot
-
-    local armor = MakeCell(row, ARMOR_W, "LEFT")
-    armor:SetPoint("LEFT", slot, "RIGHT", 6, 0)
-    row.armor = armor
+    row.skill = MakeCell(row, "RIGHT")
+    row.level = MakeCell(row, "LEFT")
+    row.slot = MakeCell(row, "LEFT")
+    row.kind = MakeCell(row, "LEFT")
 
     local icon = row:CreateTexture(nil, "ARTWORK")
     icon:SetSize(ICON, ICON)
-    icon:SetPoint("LEFT", armor, "RIGHT", 6, 0)
     row.icon = icon
 
     local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     name:SetJustifyH("LEFT")
     name:SetWordWrap(false)
-    -- Icon and name share the same horizontal center (row midline).
-    name:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-    name:SetPoint("RIGHT", row, "RIGHT", -(ONLY_W + 6), 0)
     ns.UseQuestFont(name, 12)
     row.name = name
 
+    -- Hit box covers the icon and the name only, so the item tip opens on the name.
+    local hit = CreateFrame("Button", nil, row)
+    hit:SetHeight(ROW_H)
+    hit:RegisterForClicks("LeftButtonUp")
+    hit:SetScript("OnEnter", function(self)
+        ShowItemTip(self, row.record)
+    end)
+    hit:SetScript("OnLeave", function(self)
+        if tipRow == self then tipRow = nil end
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    hit:SetScript("OnClick", function()
+        LinkRecipe(row.record)
+    end)
+    row.recipeHit = hit
+
     local only = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     only:SetJustifyH("RIGHT")
-    only:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     only:SetWidth(ONLY_W)
     ns.UseQuestFont(only, 11)
     row.only = only
 
-    row:SetScript("OnEnter", function(self) ShowItemTip(self) end)
-    row:SetScript("OnLeave", function(self)
-        if tipRow == self then tipRow = nil end
-        if GameTooltip then GameTooltip:Hide() end
-    end)
     row:SetScript("OnClick", function(self)
         LinkRecipe(self.record)
     end)
     sheet.rows[index] = row
     return row
+end
+
+local function PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW)
+    local x = LEFT_PAD
+    row.skill:ClearAllPoints()
+    if skillW > 0 then
+        row.skill:SetWidth(skillW)
+        row.skill:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.skill:Show()
+        x = x + skillW + GAP
+    else
+        row.skill:Hide()
+    end
+
+    row.icon:ClearAllPoints()
+    row.icon:SetPoint("LEFT", row, "LEFT", x, 0)
+    local nameW = row.name:GetStringWidth() or 0
+    row.name:ClearAllPoints()
+    row.name:SetWidth(math.max(nameW, 1))
+    -- Icon and name share the same horizontal center (row midline).
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+
+    row.recipeHit:ClearAllPoints()
+    row.recipeHit:SetPoint("LEFT", row.icon, "LEFT", 0, 0)
+    row.recipeHit:SetSize(ICON + 6 + math.max(nameW, 1), ROW_H)
+
+    x = x + recipeW + GAP
+
+    row.level:ClearAllPoints()
+    if levelW > 0 then
+        row.level:SetWidth(levelW)
+        row.level:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.level:Show()
+        x = x + levelW + GAP
+    else
+        row.level:Hide()
+    end
+
+    row.slot:ClearAllPoints()
+    if slotW > 0 then
+        row.slot:SetWidth(slotW)
+        row.slot:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.slot:Show()
+        x = x + slotW + GAP
+    else
+        row.slot:Hide()
+    end
+
+    row.kind:ClearAllPoints()
+    if kindW > 0 then
+        row.kind:SetWidth(kindW)
+        row.kind:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.kind:Show()
+    else
+        row.kind:Hide()
+    end
+
+    row.only:ClearAllPoints()
+    row.only:SetPoint("RIGHT", row, "RIGHT", -4, 0)
 end
 
 local function PaintProfTabs()
@@ -237,15 +332,12 @@ local function PaintProfTabs()
     end
 end
 
-local function CellText(value)
-    if value == nil or value == "" then return "" end
-    return tostring(value)
-end
-
 local function LayoutList()
     if not sheet then return end
     local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
     local display = BuildDisplay(prof)
+    local skillW, recipeW, levelW, slotW, kindW = ColumnWidths(display)
+    sheet.cols = { skillW, recipeW, levelW, slotW, kindW }
     local y = 0
     local headN, ruleN, rowN = 0, 0, 0
     local width = sheet.content:GetWidth() or 1
@@ -276,12 +368,13 @@ local function LayoutList()
             row:SetPoint("TOPLEFT", sheet.content, "TOPLEFT", 0, -y)
             row:SetPoint("TOPRIGHT", sheet.content, "TOPRIGHT", 0, -y)
             row:SetHeight(ROW_H)
-            row.skill:SetText(CellText(rec.skill))
-            row.level:SetText(CellText(rec.level))
-            row.slot:SetText(CellText(rec.slot))
-            row.armor:SetText(CellText(rec.armor))
+            row.skill:SetText(rec.skill and tostring(rec.skill) or "")
+            row.level:SetText(LevelText(rec.level))
+            row.slot:SetText(rec.slot or "")
+            row.kind:SetText(rec.armor or "")
             row.icon:SetTexture(ItemTexture(rec.id))
-            row.name:SetText(ns.ItemLabel and ns.ItemLabel(rec.id, rec.name) or rec.name)
+            row.name:SetText(RecipeName(rec))
+            PlaceRowCells(row, skillW, recipeW, levelW, slotW, kindW)
             if rec.faction == "Alliance" then
                 row.only:SetText("Alliance only")
                 row.only:SetTextColor(ALLIANCE_RGB[1], ALLIANCE_RGB[2], ALLIANCE_RGB[3])
@@ -317,16 +410,6 @@ local function LayoutList()
         sheet.content:SetWidth(width)
     end
     PaintProfTabs()
-end
-
-local function MakeColHead(parent, text, width, justify)
-    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    label:SetWidth(width)
-    label:SetJustifyH(justify or "LEFT")
-    label:SetText(text)
-    ns.UseQuestFont(label, 11)
-    label:SetTextColor(COL_GOLD[1], COL_GOLD[2], COL_GOLD[3])
-    return label
 end
 
 local function MakeProfTab(parent, info, index)
@@ -387,24 +470,13 @@ local function BuildSheet(parent)
         panel.profTabs[i] = MakeProfTab(side, info, i)
     end
 
-    local cols = CreateFrame("Frame", nil, panel)
-    cols:SetPoint("TOPLEFT", SIDE_W + 4, -4)
-    cols:SetPoint("TOPRIGHT", -SCROLL_W, -4)
-    cols:SetHeight(COLHEAD_H)
-    local skillH = MakeColHead(cols, "Skill", SKILL_W, "RIGHT")
-    skillH:SetPoint("LEFT", 4, 0)
-    local levelH = MakeColHead(cols, "Lvl", LEVEL_W, "RIGHT")
-    levelH:SetPoint("LEFT", skillH, "RIGHT", 6, 0)
-    local slotH = MakeColHead(cols, "Slot", SLOT_W, "LEFT")
-    slotH:SetPoint("LEFT", levelH, "RIGHT", 8, 0)
-    local armorH = MakeColHead(cols, "Armor", ARMOR_W, "LEFT")
-    armorH:SetPoint("LEFT", slotH, "RIGHT", 6, 0)
-    local itemH = MakeColHead(cols, "Item", 80, "LEFT")
-    itemH:SetPoint("LEFT", armorH, "RIGHT", ICON + 12, 0)
-    panel.colHead = cols
+    local measure = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ns.UseQuestFont(measure, 12)
+    measure:SetAlpha(0)
+    panel.measure = measure
 
     local scroll = CreateFrame("ScrollFrame", "CrateClerkRecipesScroll", panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -(COLHEAD_H + 6))
+    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -4)
     scroll:SetPoint("BOTTOMRIGHT", -SCROLL_W, 4)
     scroll:SetClipsChildren(true)
     local content = CreateFrame("Frame", nil, scroll)
