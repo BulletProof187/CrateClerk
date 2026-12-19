@@ -2048,7 +2048,9 @@ local function FinishSurvey()
             if ns.ComputePlanRealNets then ns.ComputePlanRealNets(plan) end
         end
         local scans = survey.budgetScan or 1
-        if scans < BUDGET_FILL_SCANS and not BudgetGapStopsFill(plan) then
+        -- Don't include minor gains: keep the first scan only; skip the two fill passes.
+        local skipFill = ns.db and ns.db.planSkipMinorGains
+        if not skipFill and scans < BUDGET_FILL_SCANS and not BudgetGapStopsFill(plan) then
             local added = AppendProfitFill(plan)
             if added > 0 and Unchecked(plan) > 0 then
                 survey.budgetScan = scans + 1
@@ -2689,6 +2691,19 @@ local function BuildSheet(parent)
     panel.ignoreOwned:SetScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
     end)
+    panel.skipMinor = MakeCheck(panel, "Don't include minor gains", 0, 0, function(on)
+        ns.db.planSkipMinorGains = on
+    end)
+    panel.skipMinor:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Don't include minor gains", 1, 0.82, 0)
+        GameTooltip:AddLine("Disable the extra passes attempting to top up the budget cap. This should save bag space, travel time and scan time but will yield less rep.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.skipMinor:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    panel.skipMinor:Hide()
 
     panel.writs = MakeCheck(panel, "Include writs", 16, PLAN_INCLUDE_Y, function(on)
         if not on and (ns.db.planForceOwnedWrits or ns.db.planIgnoreOwnedWrits) then
@@ -3099,14 +3114,20 @@ local function BuildSheet(parent)
         local showOwnedOpts = rep or profit
         self.forceOwned:SetShown(showOwnedOpts)
         self.ignoreOwned:SetShown(showOwnedOpts)
+        self.skipMinor:SetShown(profit)
         self.forceOwned:SetChecked(db.planForceOwnedWrits)
         self.ignoreOwned:SetChecked(db.planIgnoreOwnedWrits)
+        self.skipMinor:SetChecked(db.planSkipMinorGains)
         if showOwnedOpts then
-            -- Next line: in front of Include writs in Reputation; alone in Profit.
+            -- Next line: in front of Include writs in Reputation; Profit adds the minor-gains box.
             self.forceOwned:ClearAllPoints()
             self.forceOwned:SetPoint("TOPLEFT", 16, PLAN_INCLUDE_Y)
             self.ignoreOwned:ClearAllPoints()
             self.ignoreOwned:SetPoint("LEFT", self.forceOwned.label, "RIGHT", 10, 0)
+        end
+        if profit then
+            self.skipMinor:ClearAllPoints()
+            self.skipMinor:SetPoint("LEFT", self.ignoreOwned.label, "RIGHT", 10, 0)
         end
         if rep then
             self.writs:ClearAllPoints()
