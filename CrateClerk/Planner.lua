@@ -2792,7 +2792,19 @@ local function BuildSheet(parent)
         row:SetSize(PLAN_ROW_W, PLAN_ROW_H)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * PLAN_ROW_H)
         row:RegisterForClicks("LeftButtonUp")
-        local tint = row:CreateTexture(nil, "BACKGROUND")
+        -- Bank-only writ wash sits under the gold buy highlight.
+        local bankTint = row:CreateTexture(nil, "BACKGROUND", nil, 0)
+        bankTint:SetAllPoints()
+        local purple = EPIC_PURPLE_COLOR
+        if purple and purple.GetRGB then
+            local r, g, b = purple:GetRGB()
+            bankTint:SetColorTexture(r, g, b, 0.35)
+        else
+            bankTint:SetColorTexture(0.64, 0.21, 0.93, 0.35)
+        end
+        bankTint:Hide()
+        row.bankTint = bankTint
+        local tint = row:CreateTexture(nil, "BACKGROUND", nil, 1)
         tint:SetAllPoints()
         tint:SetColorTexture(0.910, 0.816, 0.282, 0.35)
         tint:Hide()
@@ -3217,16 +3229,44 @@ local function BuildSheet(parent)
         PricePlanList()
     end
 
+    -- Writ paper on Plan, not the delivery material.
+    local function PlanLineIsWrit(line)
+        if not line or not line.id then return false end
+        if ns.writByItemID and ns.writByItemID[line.id] then return true end
+        for _, why in ipairs(line.purposes or {}) do
+            if why == "writ" then return true end
+        end
+        return false
+    end
+
+    -- Bank walk is empty while the banker is closed, same as Plan Have.
+    local function PlanWritInBankOnly(line)
+        if not PlanLineIsWrit(line) or not ns.CountStock then return false end
+        local bags, bank = ns.CountStock(line.id, true)
+        return (bags or 0) <= 0 and (bank or 0) > 0
+    end
+
+    local function PaintBankWritTint(row, line, buyLit)
+        if not row.bankTint then return end
+        if line and not buyLit and PlanWritInBankOnly(line) then
+            row.bankTint:Show()
+        else
+            row.bankTint:Hide()
+        end
+    end
+
     function panel:PaintBuyHighlight()
         local active = (buy.phase ~= "idle" and buy.line) or nil
         local lines = plan and plan.lines or {}
         for i, row in ipairs(self.rows) do
             local line = lines[i]
-            if line and active and line == active then
+            local buyLit = line and active and line == active
+            if buyLit then
                 row.tint:Show()
             else
                 row.tint:Hide()
             end
+            PaintBankWritTint(row, line, buyLit)
         end
     end
 
@@ -3327,6 +3367,7 @@ local function BuildSheet(parent)
             else
                 row.line = nil
                 row.tint:Hide()
+                if row.bankTint then row.bankTint:Hide() end
                 row:Hide()
             end
         end
