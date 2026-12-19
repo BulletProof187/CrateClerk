@@ -8,6 +8,7 @@
 ## OptionalDeps: TradeSkillMaster, Auctionator
 
 Catalog.lua
+RecipeCatalog.lua
 Core.lua
 Quests.lua
 Search.lua
@@ -17,4 +18,5 @@ Splash.lua
 Window.lua
 Handin.lua
 Planner.lua
+Recipes.lua
 Boot.lua

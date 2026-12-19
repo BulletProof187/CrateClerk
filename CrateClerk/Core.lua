@@ -847,7 +847,7 @@ end
 
 -- Call on tab show / Refresh while the user has not clicked a header this session.
 function ns.EnsureDefaultSort(page)
-    if not (ns.db and page and page ~= "plan") then return end
+    if not (ns.db and page and page ~= "plan" and page ~= "recipes") then return end
     if ns.sortTouched[page] then return end
     ns.db.sort = ns.db.sort or {}
     ns.db.sortAsc = ns.db.sortAsc or {}

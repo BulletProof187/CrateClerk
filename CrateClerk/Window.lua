@@ -1294,7 +1294,7 @@ local function LayoutHeaders(page)
     end
 end
 
-local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4 }
+local PAGE_INDEX = { crates = 1, writs = 2, receipts = 3, plan = 4, recipes = 5 }
 
 -- Bottom tabs keep CharacterFrameTabButtonTemplate (else PanelTabButtonTemplate).
 -- One shared width. The template font fits "Plan and buy" at 108px; do not let
@@ -1357,9 +1357,9 @@ function ns.UpdateHiredWarn()
     local frame = ns.frame
     local warn = frame and frame.hiredWarn
     if not warn then return end
-    -- Never on Plan and buy; sheet tabs only (Crates / Writs / Receipts).
+    -- Never on Plan and buy or Recipes; sheet tabs only (Crates / Writs / Receipts).
     local page = ns.db and ns.db.page
-    if page == "plan" then
+    if page == "plan" or page == "recipes" then
         warn:Hide()
         return
     end
@@ -1372,16 +1372,17 @@ function ns.Refresh()
     if not (frame and frame:IsShown() and ns.db) then return end
     if ns.UpdateHiredWarn then ns.UpdateHiredWarn() end
     local page = ns.db.page or "crates"
-    if page ~= "plan" and not PAGES[page] then page = "crates" end
+    if page ~= "plan" and page ~= "recipes" and not PAGES[page] then page = "crates" end
     ns.db.page = page
-    if page ~= "plan" and ns.EnsureDefaultSort then ns.EnsureDefaultSort(page) end
+    if page ~= "plan" and page ~= "recipes" and ns.EnsureDefaultSort then ns.EnsureDefaultSort(page) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, PAGE_INDEX[page] or 1) end
 
     local onPlan = page == "plan"
+    local onRecipes = page == "recipes"
     local onWrits, onReceipts = page == "writs", page == "receipts"
-    frame.legend:SetShown(onWrits and not onPlan)
-    frame.receiptNote:SetShown(onReceipts and not onPlan)
-    if frame.clearBtn then frame.clearBtn:SetShown(not onPlan) end
+    frame.legend:SetShown(onWrits and not onPlan and not onRecipes)
+    frame.receiptNote:SetShown(onReceipts and not onPlan and not onRecipes)
+    if frame.clearBtn then frame.clearBtn:SetShown(not onPlan and not onRecipes) end
     local book = ns.PriceBook()
     local nativeEmpty = book == "Native" and not ns.HasNativePrices()
     if frame.scanBtn then
@@ -1394,6 +1395,10 @@ function ns.Refresh()
         local ok, err = pcall(ns.ShowPlanPage, onPlan)
         if not ok then ns.Say("|cffff4040Plan tab error:|r " .. tostring(err)) end
     end
+    if ns.ShowRecipesPage then
+        local ok, err = pcall(ns.ShowRecipesPage, onRecipes)
+        if not ok then ns.Say("|cffff4040Recipes tab error:|r " .. tostring(err)) end
+    end
     if frame.updateBtn then
         if onPlan then
             frame.updateBtn:SetText("Clear")
@@ -1402,11 +1407,11 @@ function ns.Refresh()
         end
     end
     if frame.filterBox then
-        frame.filterBox:SetShown(not onPlan)
+        frame.filterBox:SetShown(not onPlan and not onRecipes)
         SyncFilterHint(frame)
     end
     if frame.showCompleted then
-        frame.showCompleted:SetShown(onWrits and not onPlan)
+        frame.showCompleted:SetShown(onWrits and not onPlan and not onRecipes)
         if onWrits then
             frame.showCompleted:SetChecked(ns.db.showCompletedWrits and true or false)
         end
@@ -1425,6 +1430,29 @@ function ns.Refresh()
             frame.status:SetText(ns.NativeScanIdleStatus and ns.NativeScanIdleStatus() or "No AH scan yet")
         end
         if ns.UpdateNativeScanUI then ns.UpdateNativeScanUI() end
+        PaintTabs(frame)
+        return
+    end
+    if onRecipes then
+        grid:Hide()
+        ShowWarning(nil)
+        if frame.centerScan then frame.centerScan:Hide() end
+        if frame.scanBtn then frame.scanBtn:Hide() end
+        if frame.recommend then frame.recommend:Hide() end
+        if frame.bankNote then frame.bankNote:Hide() end
+        frame.balance:SetText("")
+        frame.ready:Hide()
+        if book == "TSM" then
+            frame.status:SetText("Price source: TSM " .. (ns.db.priceSource or ""))
+        elseif book == "Auctionator" then
+            frame.status:SetText("Price source: Auctionator scan")
+        elseif book == "Native" then
+            frame.status:SetText(ns.NativeScanIdleStatus and ns.NativeScanIdleStatus() or "No AH scan yet")
+        end
+        if ns.UpdateHandButton then ns.UpdateHandButton(page) end
+        if ns.UpdateNativeScanUI then ns.UpdateNativeScanUI() end
+        if frame.scanBtn then frame.scanBtn:Hide() end
+        if frame.recommend then frame.recommend:Hide() end
         PaintTabs(frame)
         return
     end
@@ -1819,7 +1847,7 @@ function ns.BuildWindow()
     filter:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     filter:SetScript("OnTextChanged", function()
         SyncFilterHint(frame)
-        if ns.db and ns.db.page ~= "plan" then ns.Refresh() end
+        if ns.db and ns.db.page ~= "plan" and ns.db.page ~= "recipes" then ns.Refresh() end
     end)
     filter:SetScript("OnEditFocusGained", function() SyncFilterHint(frame) end)
     filter:SetScript("OnEditFocusLost", function() SyncFilterHint(frame) end)
@@ -1982,15 +2010,15 @@ function ns.BuildWindow()
     frame.recommend:Hide()
 
     frame.tabs = {}
-    frame.numTabs = 4
+    frame.numTabs = 5
     local tabHost = CreateFrame("Frame", "CrateClerkTabHost", UIParent)
     tabHost:SetFrameStrata(frame:GetFrameStrata() or "HIGH")
     tabHost:SetFrameLevel(math.max((frame:GetFrameLevel() or 1) - 8, 0))
     tabHost:Hide()
     frame.tabHost = tabHost
-    local names = { "Crates", "Writs", "Receipts", "Plan and buy" }
-    local keys = { "crates", "writs", "receipts", "plan" }
-    for i = 1, 4 do
+    local names = { "Crates", "Writs", "Receipts", "Plan and buy", "Recipes" }
+    local keys = { "crates", "writs", "receipts", "plan", "recipes" }
+    for i = 1, 5 do
         local ok, tab = pcall(CreateFrame, "Button", "CrateClerkFrameTab" .. i, tabHost, "CharacterFrameTabButtonTemplate")
         if not ok or not tab then
             tab = CreateFrame("Button", "CrateClerkFrameTab" .. i, tabHost, "PanelTabButtonTemplate")
@@ -2014,7 +2042,7 @@ function ns.BuildWindow()
         tab:SetSize(frame.mainTabWidth, MAIN_TAB_H)
         frame.tabs[i] = tab
     end
-    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, 4) end
+    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, 5) end
     if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, frame, 1) end
     PaintTabs(frame)
 

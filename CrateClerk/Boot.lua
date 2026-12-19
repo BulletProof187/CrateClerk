@@ -30,6 +30,7 @@ local function Fresh()
         -- News window: include z-patch tabs (2.0.1) when true.
         showMinorPatches = false,
         page = "crates",
+        recipeProf = "Alchemy",
         goal = 100,
         goalKind = "favor",
         planWrits = true,
@@ -548,6 +549,8 @@ watch:SetScript("OnEvent", function(self, event, arg1, arg2)
             ns.Refresh()
         elseif id and (ns.crateByID[id] or ns.writByItemID[id]) then
             ns.Refresh()
+        elseif id and ns.RecipeCatalogHas and ns.RecipeCatalogHas(id) then
+            if ns.RefreshRecipes then ns.RefreshRecipes() end
         end
     elseif event == "QUEST_COMPLETE" then
         ns.NoteQuestTitle(GetTitleText and GetTitleText() or nil)

@@ -9,9 +9,9 @@ function Ok([string]$msg) { Write-Host "OK:   $msg" -ForegroundColor Green }
 
 $tocPath = Join-Path $addon "CrateClerk.toc"
 $required = @(
-    "CrateClerk.toc", "Catalog.lua", "Core.lua", "Quests.lua", "Search.lua",
+    "CrateClerk.toc", "Catalog.lua", "RecipeCatalog.lua", "Core.lua", "Quests.lua", "Search.lua",
     "NativeScan.lua", "Tips.lua", "Splash.lua", "Window.lua", "Handin.lua",
-    "Planner.lua", "Boot.lua", "Readme.txt", "media\Border.tga",
+    "Planner.lua", "Recipes.lua", "Boot.lua", "Readme.txt", "media\Border.tga",
     "media\HiredWarn.tga", "media\Logo.tga"
 )
 

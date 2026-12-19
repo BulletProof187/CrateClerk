@@ -12,7 +12,7 @@ Open with `/clerk` or `/crateclerk`.
 
 ## Features
 
-- Tabs: Crates, Writs, Receipts, Plan and buy  
+- Tabs: Crates, Writs, Receipts, Plan and buy, Recipes  
 - Live filter on Crates / Writs / Receipts; Writs **Show completed writs** (Craftsman's Writs are one-time)  
 - Skip ticks and Clear skips  
 - Shift/Ctrl-click rows → AH/chat under Auctionator/native; under TSM, Shift fills Shopping (primary + related) or links primary in chat, Ctrl links related in chat; Plan Shift only; **Search all in TSM** for the full buy list  
