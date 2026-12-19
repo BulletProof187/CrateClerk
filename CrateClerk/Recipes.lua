@@ -20,6 +20,7 @@ local LEFT_PAD = 4
 local FILTER_H = 22
 local FILTER_BAR = 26
 local NUM_W = 34
+local NAME_W = 167
 local DROP_W = 86
 local CLEAR_W = 52
 local BLANK = ""
@@ -616,13 +617,8 @@ local function SyncHint(box)
     end
 end
 
-local function MakeFilterBox(parent, width, hint, numeric)
-    local box = CreateFrame("EditBox", nil, parent, numeric and "NumericInputBoxTemplate" or "InputBoxTemplate")
+local function BindFilterBox(box)
     box:SetAutoFocus(false)
-    box:SetSize(width, FILTER_H)
-    box:SetMaxLetters(numeric and 6 or 64)
-    box:SetTextInsets(6, 6, 0, 0)
-    if numeric then box:SetNumeric(true) end
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     box:SetScript("OnTextChanged", function(self)
@@ -632,16 +628,61 @@ local function MakeFilterBox(parent, width, hint, numeric)
     end)
     box:SetScript("OnEditFocusGained", function(self) SyncHint(self) end)
     box:SetScript("OnEditFocusLost", function(self) SyncHint(self) end)
-    local label = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    label:SetPoint("LEFT", 8, 0)
-    label:SetPoint("RIGHT", -6, 0)
-    label:SetJustifyH("LEFT")
-    label:SetText(hint)
-    ns.UseQuestFont(label, 10)
-    label:SetTextColor(0.55, 0.55, 0.6)
-    box.hint = label
-    SyncHint(box)
+end
+
+local function MakeFilterBox(parent, width, hint, numeric)
+    local box = CreateFrame("EditBox", nil, parent, numeric and "NumericInputBoxTemplate" or "InputBoxTemplate")
+    box:SetSize(width, FILTER_H)
+    box:SetMaxLetters(numeric and 6 or 64)
+    box:SetTextInsets(6, 6, 0, 0)
+    if numeric then box:SetNumeric(true) end
+    BindFilterBox(box)
+    if hint and hint ~= "" then
+        local label = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        label:SetPoint("LEFT", 8, 0)
+        label:SetPoint("RIGHT", -6, 0)
+        label:SetJustifyH("LEFT")
+        label:SetText(hint)
+        ns.UseQuestFont(label, 10)
+        label:SetTextColor(0.55, 0.55, 0.6)
+        box.hint = label
+        SyncHint(box)
+    end
     return box
+end
+
+local function MakeFilterLabel(parent, text)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    fs:SetText(text)
+    ns.UseQuestFont(fs, 11)
+    fs:SetTextColor(1, 0.82, 0)
+    return fs
+end
+
+local function MakeRangeDash(parent)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetText("-")
+    ns.UseQuestFont(fs, 12)
+    return fs
+end
+
+local function ChainFilterTab(boxes)
+    local n = #boxes
+    for i, box in ipairs(boxes) do
+        box.nextEditBox = boxes[i + 1] or boxes[1]
+        box.previousEditBox = boxes[i - 1] or boxes[n]
+        if box.HasScript and box:HasScript("OnTabPressed") then
+            box:SetScript("OnTabPressed", function(self)
+                if EditBox_OnTabPressed then
+                    EditBox_OnTabPressed(self)
+                elseif IsShiftKeyDown() and self.previousEditBox then
+                    self.previousEditBox:SetFocus()
+                elseif self.nextEditBox then
+                    self.nextEditBox:SetFocus()
+                end
+            end)
+        end
+    end
 end
 
 local function PaintDropLabel(drop)
@@ -856,12 +897,47 @@ local function BuildSheet(parent)
     bar:SetHeight(FILTER_BAR)
     panel.filterBar = bar
 
-    local skillLo = MakeFilterBox(bar, NUM_W, "low", true)
-    skillLo:SetPoint("LEFT", 0, 0)
+    local skillLabel = MakeFilterLabel(bar, "Skill")
+    skillLabel:SetPoint("LEFT", 0, 0)
+    local skillLo = MakeFilterBox(bar, NUM_W, nil, true)
+    skillLo:SetPoint("LEFT", skillLabel, "RIGHT", 4, 0)
     skillLo.store = "skillLo"
-    local skillHi = MakeFilterBox(bar, NUM_W, "high", true)
-    skillHi:SetPoint("LEFT", skillLo, "RIGHT", 2, 0)
+    local skillDash = MakeRangeDash(bar)
+    skillDash:SetPoint("LEFT", skillLo, "RIGHT", 3, 0)
+    local skillHi = MakeFilterBox(bar, NUM_W, nil, true)
+    skillHi:SetPoint("LEFT", skillDash, "RIGHT", 3, 0)
     skillHi.store = "skillHi"
+
+    local nameBox = MakeFilterBox(bar, NAME_W, "Name", false)
+    nameBox:SetPoint("LEFT", skillHi, "RIGHT", 8, 0)
+    nameBox.store = "name"
+
+    local levelLabel = MakeFilterLabel(bar, "Level")
+    levelLabel:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
+    local levelLo = MakeFilterBox(bar, NUM_W, nil, true)
+    levelLo:SetPoint("LEFT", levelLabel, "RIGHT", 4, 0)
+    levelLo.store = "levelLo"
+    local levelDash = MakeRangeDash(bar)
+    levelDash:SetPoint("LEFT", levelLo, "RIGHT", 3, 0)
+    local levelHi = MakeFilterBox(bar, NUM_W, nil, true)
+    levelHi:SetPoint("LEFT", levelDash, "RIGHT", 3, 0)
+    levelHi.store = "levelHi"
+
+    local slotDrop = MakeDrop(bar, "Slot", "slots")
+    slotDrop:SetPoint("LEFT", levelHi, "RIGHT", 6, 0)
+    local kindDrop = MakeDrop(bar, "Type", "kinds")
+    kindDrop:SetPoint("LEFT", slotDrop, "RIGHT", 4, 0)
+
+    local favorLabel = MakeFilterLabel(bar, "Favor")
+    favorLabel:SetPoint("LEFT", kindDrop, "RIGHT", 6, 0)
+    local favorLo = MakeFilterBox(bar, NUM_W, nil, true)
+    favorLo:SetPoint("LEFT", favorLabel, "RIGHT", 4, 0)
+    favorLo.store = "favorLo"
+    local favorDash = MakeRangeDash(bar)
+    favorDash:SetPoint("LEFT", favorLo, "RIGHT", 3, 0)
+    local favorHi = MakeFilterBox(bar, NUM_W, nil, true)
+    favorHi:SetPoint("LEFT", favorDash, "RIGHT", 3, 0)
+    favorHi.store = "favorHi"
 
     local clear = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
     clear:SetSize(CLEAR_W, FILTER_H)
@@ -869,29 +945,7 @@ local function BuildSheet(parent)
     clear:SetText("Clear")
     clear:SetScript("OnClick", ClearFilters)
 
-    local favorHi = MakeFilterBox(bar, NUM_W, "high", true)
-    favorHi:SetPoint("RIGHT", clear, "LEFT", -6, 0)
-    favorHi.store = "favorHi"
-    local favorLo = MakeFilterBox(bar, NUM_W, "low", true)
-    favorLo:SetPoint("RIGHT", favorHi, "LEFT", -2, 0)
-    favorLo.store = "favorLo"
-
-    local kindDrop = MakeDrop(bar, "Type", "kinds")
-    kindDrop:SetPoint("RIGHT", favorLo, "LEFT", -6, 0)
-    local slotDrop = MakeDrop(bar, "Slot", "slots")
-    slotDrop:SetPoint("RIGHT", kindDrop, "LEFT", -4, 0)
-
-    local levelHi = MakeFilterBox(bar, NUM_W, "high", true)
-    levelHi:SetPoint("RIGHT", slotDrop, "LEFT", -6, 0)
-    levelHi.store = "levelHi"
-    local levelLo = MakeFilterBox(bar, NUM_W, "low", true)
-    levelLo:SetPoint("RIGHT", levelHi, "LEFT", -2, 0)
-    levelLo.store = "levelLo"
-
-    local nameBox = MakeFilterBox(bar, 120, "Name", false)
-    nameBox:SetPoint("LEFT", skillHi, "RIGHT", 6, 0)
-    nameBox:SetPoint("RIGHT", levelLo, "LEFT", -6, 0)
-    nameBox.store = "name"
+    ChainFilterTab({ skillLo, skillHi, nameBox, levelLo, levelHi, favorLo, favorHi })
 
     panel.skillLo, panel.skillHi = skillLo, skillHi
     panel.nameBox = nameBox
