@@ -3012,11 +3012,19 @@ local function BuildSheet(parent)
         self.forceOwned:SetChecked(db.planForceOwnedWrits)
         self.ignoreOwned:SetChecked(db.planIgnoreOwnedWrits)
         if showOwnedOpts then
-            local anchor = (book == "TSM") and self.restock.label or self.ignoreBank.label
+            -- Next line: in front of Include writs in Reputation; alone in Profit.
             self.forceOwned:ClearAllPoints()
-            self.forceOwned:SetPoint("LEFT", anchor, "RIGHT", 10, 0)
+            self.forceOwned:SetPoint("TOPLEFT", 16, PLAN_INCLUDE_Y)
             self.ignoreOwned:ClearAllPoints()
             self.ignoreOwned:SetPoint("LEFT", self.forceOwned.label, "RIGHT", 10, 0)
+        end
+        if rep then
+            self.writs:ClearAllPoints()
+            self.writs:SetPoint("LEFT", self.ignoreOwned.label, "RIGHT", 10, 0)
+            self.receipts:ClearAllPoints()
+            self.receipts:SetPoint("LEFT", self.writs.label, "RIGHT", 10, 0)
+            self.balance:ClearAllPoints()
+            self.balance:SetPoint("LEFT", self.receipts.label, "RIGHT", 10, 0)
         end
         if book == "TSM" then
             buyButton:SetText("Search all in TSM")
