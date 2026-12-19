@@ -6,6 +6,18 @@ local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 -- One entry per release, newest first. 2.0.0 matches docs/curseforge/CHANGELOG-2.0.0.txt.
 -- Releases before 2.0.0 are not shown.
 ns.SPLASH_NOTES = {
+    ["2.2.0"] = {
+        "New \"Recipes\" tab lists filterable Merchant's Favor vendor recipes, including both factions' exclusive items.",
+        "When shopping, there are now \"Force owned writs\" and \"Ignore owned writs\" options.",
+        "Profit mode has \"Don't top up\" option, which skips the extra scans that try to fill the rest of the budget.",
+        "Crate and writ tooltips show their relative value rank at a glance.",
+        "On the Writs tab, an uncompleted writ that is in the bank is tinted purple. Open the bank to update this.",
+        "Equipped and/or soulbound items no longer count towards \"owned\" in ledgers and while shopping.",
+        "Sealed writ expected value now accounts for writs you have already finished. Those count as the writ's auction price and no reputation.",
+        "After a Plan scan, if the list already has a writ or its materials, the missing other side is added and correctly calculated.",
+        "Various bug fixes.",
+        "Visual tweaks.",
+    },
     ["2.1.0"] = {
         "More pleasant visuals in style of classic UI.",
         "Turned the \"Buy items for owned writs\" button into the 4th mode in the Plan and Buy tab.",

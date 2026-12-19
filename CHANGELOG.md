@@ -1,11 +1,50 @@
 ﻿# Changelog
 
+## 2.2.0
+
+### Features
+- New **Recipes** tab (`Recipes.lua`, `RecipeCatalog.lua`) lists Merchant's Favor vendor recipes by profession. The table shows skill, recipe, level, slot, armor or weapon type, and Merchant's Favor price, grouped by required standing. Both factions' exclusive items stay on the list, marked **Alliance only** or **Horde only**. Filters narrow skill, name, level, slot, type, and Merchant's Favor price. **Clear filters** resets them. The footer shows **Total Merchant's Favor:** and the amount currently held.
+- Plan Reputation and Profit: square checkboxes **Force owned writs** and **Ignore owned writs** (`CrateClerkDB.planForceOwnedWrits` / `planIgnoreOwnedWrits`, both default off, mutually exclusive) on the Include writs line. Reputation puts them in front of Include writs; Profit shows them alone. Force prefers unfinished owned writs until the Reputation aim is met. Ignore leaves those writs off and fills the aim or budget without them. Neither checked keeps the mode pick; owned writs appear only when that pick includes them. If either owned-writ box is on, **Include writs** stays on.
+- Profit mode: checkbox **Don't top up** (`CrateClerkDB.planSkipMinorGains`, default off). When checked, the two extra budget-fill scans (`BUDGET_FILL_SCANS`) are skipped, so the list stays on the first scan.
+- Options **Show rank** (`CrateClerkDB.tipRank`, default on) adds a competition rank on crate and writ tooltips. Crates rank by Per favor; writs rank by Cost per rep. Lowest cost is 1st. Skip-ticked rows stay out of the pool. The rank uses item-quality colors in six bands (`ns.RankSuffix` / `ns.WithRank`).
+- On the Writs tab, an unfinished writ that is in the bank and not in bags is tinted purple. The legend adds **Writ in bank**. The bank walk is empty while the banker is closed, so open the bank to update this. Completed writs stay green.
+- Owned counts walk bag and bank grids only (`CountInContainers`). Equipped bags, bank-tab bags, and worn writ gear stay out of Have, ledgers, and shopping. Bank stock walks character bank tabs 6–14 (`ns.BankBagList`). `/clerk slotted` lists equipped bags, bank bags, and worn writ catalog gear.
+- Soulbound writ delivery stacks stay out of bag and bank walks, Writs Items, Plan Have, bag tints, and Restock pulls (`ns.ContainerSlotBound`, `SkipBoundDelivery`). A missing or secret `isBound` flag still counts the stack. Those copies cannot be handed in.
+- Sealed writ **Expected value** keeps finished writs in the mean (`ns.SealedWritExpected`). A finished writ counts as the writ paper's auction price and 0 reputation. Unfinished writs still use ScoreWrit net and that rank's writ reputation. Skip-ticked writs stay out.
+- After a Plan scan, a list that already has a writ paper or its material also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out. Owned incomplete writs are pulled in after the scan only in Owned writs mode. Reputation and Profit Force add owned writs during Build list, and only until the aim or budget is met. Ignore leaves owned writs off even when a shared material is listed.
+
+### Changes
+- User-visible addon text says **AH** instead of auction house (UI, chat, tooltips, Readme). Historical CurseForge notes stay as shipped. The 2.1.0 in-game splash bullet now says AH.
+- Options section headers use gold `GameFontNormal` color. Footer and Plan buttons keep the default 22px template fonts. The crate hand-in button is 22px tall.
+- Plan keeps the 2.1 circular Favor / Reputation / Profit / Owned writs radios. Toolbar rows from the later layout stay.
+- Recipes filters, columns, and footer were restyled after the tab landed (range fields, Slot/Type dropdowns with select all, held Favor on the bottom footer).
+- News window tab **2.2.0** (`Splash.lua`). Bullets match `docs/curseforge/CHANGELOG-2.2.0.txt` and do not repeat the version. This is an x.y release, so the splash shows again when `splashHideUntil` is still `2.1`.
+
+### Bug fixes
+- `CountInContainers` is declared after `SlotItem` (`Core.lua`). Lua 5.1 treated the earlier walk as a nil global and bag counts failed at load. `verify.ps1` guards that order.
+- `ns.CountItem` wraps the bag walk in `pcall` and no longer falls back to `GetItemCount`, which counts the equipped bag and worn gear.
+- Sheet row refresh is wrapped so one bad row does not stop Crates, Writs, or Receipts (`Window.lua`).
+- Plan mode radios no longer re-enter Sync while a mode change is applying (`Planner.lua` `syncing`).
+- Plan list holder height uses the panel height so the last rows stay on screen.
+- Plan Favor no longer adds writ papers or writ delivery items after the scan (`AddMissingCounterparts` skips `kind == "favor"`). Writs give no Favor; crate fillings can share itemIDs with writ deliveries.
+- Plan Favor: if the chosen crate or its filling is missing from the AH or listed short, the remainder is filled with the next best crate and that crate's fillings (`FavorListed` / `FavorFillShort` / `AddFavor`).
+- Plan **Ignore bank** now counts bank stock in Reputation and Profit room checks for every price book, matching Have / Buy (`Planner.lua` `Owned`).
+- **Restock** now raises Search all in TSM quantities by the bank pull (`Search.lua` `PlanShoppingList`).
+- **Force owned writs** stops adding owned writs once the Reputation aim is met, then fills any remainder the usual way.
+- Checking **Force owned writs** or **Ignore owned writs** turns **Include writs** on, and Include writs cannot be cleared until both of those boxes are off.
+- A Plan tint that colored writ rows purple when the writ was only in the bank was reverted. Purple stays on the Writs tab only.
+
+### Internal / tooling
+- TOC loads `RecipeCatalog.lua` and `Recipes.lua`. `verify.ps1` requires those files and the SlotItem / CountInContainers order.
+- `scripts/bisect-table-populate.ps1` helps bisect sheet table population.
+- Version `2.2.0` in TOC `## Version` and `ns.ADDON_VERSION`.
+- Tag `v2.2.0`: GitHub Release uses this section; CurseForge `docs/curseforge/CHANGELOG-2.2.0.txt` (`releaseType` `release`).
+
 ## 2.1.0
 
 ### Features
 - Plan and Buy **Owned writs** is a fourth mode (`Planner.lua` radio, `CrateClerkDB.goalKind` = `"owned"`), not the old **Buy items for owned writs** button. It still builds materials for each unfinished owned writ once. The hover title matches. Readme uses the same name.
-- Plan Reputation and Profit: square checkboxes **Force owned writs** and **Ignore owned writs** (`CrateClerkDB.planForceOwnedWrits` / `planIgnoreOwnedWrits`, both default off, mutually exclusive) on the Include writs line. Reputation puts them in front of Include writs; Profit shows them alone. Force prefers unfinished owned writs until the Reputation aim is met. Ignore leaves those writs off and fills the aim or budget without them. Neither checked keeps the mode pick; owned writs appear only when that pick includes them. If either owned-writ box is on, **Include writs** stays on.
-- After a scan finishes, a list that already has a writ paper or its material also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out. Owned incomplete writs are pulled in after the scan only in Owned writs mode. Reputation and Profit Force add owned writs during Build list, and only until the aim or budget is met.
+- After a scan finishes, a list that already has a writ paper, its material, or an owned incomplete writ also gets the missing other side (`Planner.lua` `AddMissingCounterparts`). Finished and skipped writs stay out.
 - With the auction house closed, Plan and Buy shows **Estimate net profit** / **Estimate net loss** from the Estimate column (`Planner.lua` `EstimateNet`, coin minus each part's `line.unit`). RoI uses that same cost. A live scan with the auction house open still shows **Real net**. Real net and Listed now are not filled from saved prices while the auction house is closed.
 
 ### Changes
@@ -22,15 +61,13 @@
 - `/clerk news` and the splash did nothing after footer relayout (`Splash.lua`): `LayoutSplashFooter` called `LayoutBody` before the local was declared (Lua 5.1 resolves that to a nil global). `LayoutBody` is defined above `LayoutSplashFooter`; `verify.ps1` guards declaration order.
 - Saved native auction prices expire after one day (`NativeScan.lua` `NATIVE_PRICE_AGE`). `CrateClerkDB.nativePrices` stores `{ copper, at }`. An old bare number is rewritten from `nativeScanAt`. Expired prices are ignored, so a later scan can store a higher price. An item this scan did not see is left until its stamp is older than a day.
 - The native full-scan cooldown starts when the replicate dump arrives (`REPLICATE_ITEM_LIST_UPDATE` sets `nativeReplicateAt`), not when the request is sent. A timeout or a failed call does not lock replicate for 15 minutes.
-- Plan Favor no longer adds writ papers or writ delivery items after the scan (`Planner.lua` `AddMissingCounterparts` skips `kind == "favor"`). Writs give no Favor; crate fillings can share itemIDs with writ deliveries.
-- Plan Favor: if the chosen crate or its filling is missing from the AH or listed short, the remainder is filled with the next best crate and that crate's fillings (`Planner.lua` `FavorListed` / `FavorFillShort` / `AddFavor`).
-- Plan **Ignore bank** now counts bank stock in Reputation and Profit room checks for every price book, matching Have / Buy (`Planner.lua` `Owned`). **Restock** now raises Search all in TSM quantities by the bank pull (`Search.lua` `PlanShoppingList`).
 
 ### Internal / tooling
 - Removed unused `ns.NOTARIZED_LABEL`, `ns.DB`, `ns.WritQuestInLog`, `ns.TradeQuestID`, and `ns.IsHighValueWrit`. Bag sparkle still reads the saved sparkle settings. Dropped leftover Plan `steps` strings the 2.0.3 window already did not show. Dropped unused `nativeScanDone`.
 - Version `2.1.0` in TOC `## Version` and `ns.ADDON_VERSION`.
 - News window tab **2.1.0** (`Splash.lua`). This is an x.y release, so the splash shows again when `splashHideUntil` is still `2.0`.
 - Tag `v2.1.0`: GitHub Release uses this section; CurseForge `docs/curseforge/CHANGELOG-2.1.0.txt` (`releaseType` `release`).
+
 
 ## 2.0.3
 
