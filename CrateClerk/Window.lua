@@ -1401,8 +1401,13 @@ function ns.Refresh()
     end
     if frame.updateBtn then
         if onPlan then
+            frame.updateBtn:SetSize(70, 22)
             frame.updateBtn:SetText("Clear")
+        elseif onRecipes then
+            frame.updateBtn:SetSize(100, 22)
+            frame.updateBtn:SetText("Clear filters")
         else
+            frame.updateBtn:SetSize(70, 22)
             frame.updateBtn:SetText("Update")
         end
     end
@@ -1972,6 +1977,8 @@ function ns.BuildWindow()
     update:SetScript("OnClick", function()
         if ns.db and ns.db.page == "plan" then
             if ns.ClearPlanList then ns.ClearPlanList() end
+        elseif ns.db and ns.db.page == "recipes" then
+            if ns.ClearRecipeFilters then ns.ClearRecipeFilters() end
         else
             ns.Refresh()
         end

@@ -22,7 +22,7 @@ local FILTER_BAR = 26
 local NUM_W = 34
 local NAME_W = 167
 local DROP_W = 86
-local CLEAR_W = 52
+local LABEL_GAP = 10
 local BLANK = ""
 
 local REP_ORDER = { "Friendly", "Honored", "Revered", "Exalted" }
@@ -868,6 +868,10 @@ local function ClearFilters()
     ApplyFilters()
 end
 
+function ns.ClearRecipeFilters()
+    ClearFilters()
+end
+
 function RefreshDropOptions()
     if not sheet then return end
     local prof = (ns.db and ns.db.recipeProf) or "Alchemy"
@@ -957,7 +961,7 @@ local function BuildSheet(parent)
     local skillLabel = MakeFilterLabel(bar, "Skill")
     skillLabel:SetPoint("LEFT", 0, 0)
     local skillLo = MakeFilterBox(bar, NUM_W, nil, true)
-    skillLo:SetPoint("LEFT", skillLabel, "RIGHT", 4, 0)
+    skillLo:SetPoint("LEFT", skillLabel, "RIGHT", LABEL_GAP, 0)
     skillLo.store = "skillLo"
     local skillDash = MakeRangeDash(bar)
     skillDash:SetPoint("LEFT", skillLo, "RIGHT", 3, 0)
@@ -972,7 +976,7 @@ local function BuildSheet(parent)
     local levelLabel = MakeFilterLabel(bar, "Level")
     levelLabel:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
     local levelLo = MakeFilterBox(bar, NUM_W, nil, true)
-    levelLo:SetPoint("LEFT", levelLabel, "RIGHT", 4, 0)
+    levelLo:SetPoint("LEFT", levelLabel, "RIGHT", LABEL_GAP, 0)
     levelLo.store = "levelLo"
     local levelDash = MakeRangeDash(bar)
     levelDash:SetPoint("LEFT", levelLo, "RIGHT", 3, 0)
@@ -983,28 +987,22 @@ local function BuildSheet(parent)
     local slotLabel = MakeFilterLabel(bar, "Slot")
     slotLabel:SetPoint("LEFT", levelHi, "RIGHT", 8, 0)
     local slotDrop = MakeDrop(bar, "Slot", "slots")
-    slotDrop:SetPoint("LEFT", slotLabel, "RIGHT", 4, 0)
+    slotDrop:SetPoint("LEFT", slotLabel, "RIGHT", LABEL_GAP, 0)
     local kindLabel = MakeFilterLabel(bar, "Type")
     kindLabel:SetPoint("LEFT", slotDrop, "RIGHT", 8, 0)
     local kindDrop = MakeDrop(bar, "Type", "kinds")
-    kindDrop:SetPoint("LEFT", kindLabel, "RIGHT", 4, 0)
+    kindDrop:SetPoint("LEFT", kindLabel, "RIGHT", LABEL_GAP, 0)
 
     local favorLabel = MakeFilterLabel(bar, "Favor")
     favorLabel:SetPoint("LEFT", kindDrop, "RIGHT", 8, 0)
     local favorLo = MakeFilterBox(bar, NUM_W, nil, true)
-    favorLo:SetPoint("LEFT", favorLabel, "RIGHT", 4, 0)
+    favorLo:SetPoint("LEFT", favorLabel, "RIGHT", LABEL_GAP, 0)
     favorLo.store = "favorLo"
     local favorDash = MakeRangeDash(bar)
     favorDash:SetPoint("LEFT", favorLo, "RIGHT", 3, 0)
     local favorHi = MakeFilterBox(bar, NUM_W, nil, true)
     favorHi:SetPoint("LEFT", favorDash, "RIGHT", 3, 0)
     favorHi.store = "favorHi"
-
-    local clear = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-    clear:SetSize(CLEAR_W, FILTER_H)
-    clear:SetPoint("RIGHT", 0, 0)
-    clear:SetText("Clear")
-    clear:SetScript("OnClick", ClearFilters)
 
     ChainFilterTab({ skillLo, skillHi, nameBox, levelLo, levelHi, favorLo, favorHi })
 
@@ -1013,7 +1011,6 @@ local function BuildSheet(parent)
     panel.levelLo, panel.levelHi = levelLo, levelHi
     panel.slotDrop, panel.kindDrop = slotDrop, kindDrop
     panel.favorLo, panel.favorHi = favorLo, favorHi
-    panel.clearBtn = clear
 
     local catcher = CreateFrame("Button", nil, UIParent)
     catcher:SetAllPoints(UIParent)
