@@ -1,14 +1,18 @@
--- Recipes tab: Merchant's Favor vendor lists, grouped by required standing.
--- Left profession labels are text buttons (not bottom-tab art). The list scrolls
--- inside the original CrateClerk window.
+-- Recipes tab: Merchant's Favor vendor lists as a scrolling table, grouped by standing.
+-- Left profession labels are text buttons (not bottom-tab art). Both factions' exclusive
+-- items stay on the list, with Alliance only / Horde only marks.
 local ADDON, ns = ...
 
 local SIDE_W = 132
 local ROW_H = 22
 local HEAD_H = 18
 local RULE_H = 10
+local COLHEAD_H = 18
 local ICON = 18
 local SKILL_W = 36
+local LEVEL_W = 32
+local SLOT_W = 108
+local ARMOR_W = 52
 local ONLY_W = 92
 local SCROLL_W = 28
 
@@ -19,15 +23,11 @@ local ALLIANCE_RGB = { 0.29, 0.64, 1.00 }
 local HORDE_RGB = { 1.00, 0.35, 0.35 }
 local ALLIANCE_WASH = { 0.16, 0.43, 0.82, 0.18 }
 local HORDE_WASH = { 0.75, 0.16, 0.16, 0.18 }
+local COL_GOLD = { 1, 0.82, 0 }
+local CELL_DIM = { 0.78, 0.71, 0.54 }
 
 local sheet
 local tipRow
-
-local function PlayerSide()
-    local tag = UnitFactionGroup and UnitFactionGroup("player")
-    if tag == "Alliance" or tag == "Horde" then return tag end
-    return nil
-end
 
 local function ItemTexture(itemID)
     itemID = tonumber(itemID)
@@ -82,12 +82,6 @@ local function LinkRecipe(rec)
     end
 end
 
-local function VisibleForSide(rec, side)
-    if rec.faction == "both" then return true end
-    if not side then return true end
-    return rec.faction == side
-end
-
 local function SortedGroup(rows)
     table.sort(rows, function(a, b)
         local sa, sb = a.skill or 0, b.skill or 0
@@ -100,16 +94,13 @@ end
 
 local function BuildDisplay(prof)
     local catalog = ns.RECIPE_CATALOG and ns.RECIPE_CATALOG[prof]
-    local side = PlayerSide()
     local none, byRep = {}, {}
     for _, rec in ipairs(catalog or {}) do
-        if VisibleForSide(rec, side) then
-            if rec.rep and rec.rep ~= "" then
-                byRep[rec.rep] = byRep[rec.rep] or {}
-                byRep[rec.rep][#byRep[rec.rep] + 1] = rec
-            else
-                none[#none + 1] = rec
-            end
+        if rec.rep and rec.rep ~= "" then
+            byRep[rec.rep] = byRep[rec.rep] or {}
+            byRep[rec.rep][#byRep[rec.rep] + 1] = rec
+        else
+            none[#none + 1] = rec
         end
     end
     local display = {}
@@ -128,7 +119,6 @@ local function BuildDisplay(prof)
     for _, standing in ipairs(REP_ORDER) do
         addGroup(standing, byRep[standing])
     end
-    -- Any unexpected standing still lists, after the known groups.
     for standing, rows in pairs(byRep) do
         local known = false
         for _, name in ipairs(REP_ORDER) do
@@ -145,7 +135,7 @@ local function EnsureHead(index)
     head = sheet.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetJustifyH("LEFT")
     ns.UseQuestFont(head, 12)
-    head:SetTextColor(1, 0.82, 0)
+    head:SetTextColor(COL_GOLD[1], COL_GOLD[2], COL_GOLD[3])
     sheet.heads[index] = head
     return head
 end
@@ -160,6 +150,16 @@ local function EnsureRule(index)
     return rule
 end
 
+local function MakeCell(row, width, justify)
+    local font = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    font:SetWidth(width)
+    font:SetJustifyH(justify or "LEFT")
+    font:SetWordWrap(false)
+    ns.UseQuestFont(font, 12)
+    font:SetTextColor(CELL_DIM[1], CELL_DIM[2], CELL_DIM[3])
+    return font
+end
+
 local function EnsureRow(index)
     local row = sheet.rows[index]
     if row then return row end
@@ -171,17 +171,28 @@ local function EnsureRow(index)
     wash:Hide()
     row.wash = wash
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    local skill = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    skill:SetWidth(SKILL_W)
-    skill:SetJustifyH("RIGHT")
+
+    local skill = MakeCell(row, SKILL_W, "RIGHT")
     skill:SetPoint("LEFT", 4, 0)
-    ns.UseQuestFont(skill, 12)
-    skill:SetTextColor(0.78, 0.71, 0.54)
     row.skill = skill
+
+    local level = MakeCell(row, LEVEL_W, "RIGHT")
+    level:SetPoint("LEFT", skill, "RIGHT", 6, 0)
+    row.level = level
+
+    local slot = MakeCell(row, SLOT_W, "LEFT")
+    slot:SetPoint("LEFT", level, "RIGHT", 8, 0)
+    row.slot = slot
+
+    local armor = MakeCell(row, ARMOR_W, "LEFT")
+    armor:SetPoint("LEFT", slot, "RIGHT", 6, 0)
+    row.armor = armor
+
     local icon = row:CreateTexture(nil, "ARTWORK")
     icon:SetSize(ICON, ICON)
-    icon:SetPoint("LEFT", skill, "RIGHT", 6, 0)
+    icon:SetPoint("LEFT", armor, "RIGHT", 6, 0)
     row.icon = icon
+
     local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     name:SetJustifyH("LEFT")
     name:SetWordWrap(false)
@@ -190,12 +201,14 @@ local function EnsureRow(index)
     name:SetPoint("RIGHT", row, "RIGHT", -(ONLY_W + 6), 0)
     ns.UseQuestFont(name, 12)
     row.name = name
+
     local only = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     only:SetJustifyH("RIGHT")
     only:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     only:SetWidth(ONLY_W)
     ns.UseQuestFont(only, 11)
     row.only = only
+
     row:SetScript("OnEnter", function(self) ShowItemTip(self) end)
     row:SetScript("OnLeave", function(self)
         if tipRow == self then tipRow = nil end
@@ -222,6 +235,11 @@ local function PaintProfTabs()
             tab.label:SetTextColor(0.78, 0.71, 0.54)
         end
     end
+end
+
+local function CellText(value)
+    if value == nil or value == "" then return "" end
+    return tostring(value)
 end
 
 local function LayoutList()
@@ -258,11 +276,10 @@ local function LayoutList()
             row:SetPoint("TOPLEFT", sheet.content, "TOPLEFT", 0, -y)
             row:SetPoint("TOPRIGHT", sheet.content, "TOPRIGHT", 0, -y)
             row:SetHeight(ROW_H)
-            if rec.skill then
-                row.skill:SetText(tostring(rec.skill))
-            else
-                row.skill:SetText("")
-            end
+            row.skill:SetText(CellText(rec.skill))
+            row.level:SetText(CellText(rec.level))
+            row.slot:SetText(CellText(rec.slot))
+            row.armor:SetText(CellText(rec.armor))
             row.icon:SetTexture(ItemTexture(rec.id))
             row.name:SetText(ns.ItemLabel and ns.ItemLabel(rec.id, rec.name) or rec.name)
             if rec.faction == "Alliance" then
@@ -300,6 +317,16 @@ local function LayoutList()
         sheet.content:SetWidth(width)
     end
     PaintProfTabs()
+end
+
+local function MakeColHead(parent, text, width, justify)
+    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    label:SetWidth(width)
+    label:SetJustifyH(justify or "LEFT")
+    label:SetText(text)
+    ns.UseQuestFont(label, 11)
+    label:SetTextColor(COL_GOLD[1], COL_GOLD[2], COL_GOLD[3])
+    return label
 end
 
 local function MakeProfTab(parent, info, index)
@@ -360,8 +387,24 @@ local function BuildSheet(parent)
         panel.profTabs[i] = MakeProfTab(side, info, i)
     end
 
+    local cols = CreateFrame("Frame", nil, panel)
+    cols:SetPoint("TOPLEFT", SIDE_W + 4, -4)
+    cols:SetPoint("TOPRIGHT", -SCROLL_W, -4)
+    cols:SetHeight(COLHEAD_H)
+    local skillH = MakeColHead(cols, "Skill", SKILL_W, "RIGHT")
+    skillH:SetPoint("LEFT", 4, 0)
+    local levelH = MakeColHead(cols, "Lvl", LEVEL_W, "RIGHT")
+    levelH:SetPoint("LEFT", skillH, "RIGHT", 6, 0)
+    local slotH = MakeColHead(cols, "Slot", SLOT_W, "LEFT")
+    slotH:SetPoint("LEFT", levelH, "RIGHT", 8, 0)
+    local armorH = MakeColHead(cols, "Armor", ARMOR_W, "LEFT")
+    armorH:SetPoint("LEFT", slotH, "RIGHT", 6, 0)
+    local itemH = MakeColHead(cols, "Item", 80, "LEFT")
+    itemH:SetPoint("LEFT", armorH, "RIGHT", ICON + 12, 0)
+    panel.colHead = cols
+
     local scroll = CreateFrame("ScrollFrame", "CrateClerkRecipesScroll", panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -4)
+    scroll:SetPoint("TOPLEFT", SIDE_W + 4, -(COLHEAD_H + 6))
     scroll:SetPoint("BOTTOMRIGHT", -SCROLL_W, 4)
     scroll:SetClipsChildren(true)
     local content = CreateFrame("Frame", nil, scroll)
