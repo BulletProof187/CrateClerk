@@ -952,18 +952,23 @@ function ns.SealedWritRank(itemID)
 end
 
 -- Expected value for a sealed rank writ. Not a writ order: Plan and Buy never see it.
--- Reputation is that rank's fixed writ rep (ns.WRIT_REP), through RepOf like opened writ tips.
--- Money is the mean of ScoreWrit net profit (coin − writ − materials) over every
--- non-skipped writ of that rank. A writ with no AH price for the writ or the material
--- stays out of the mean and sets approximate so the tip can insert ", approx. ".
--- Returns rep, profit (nil when none are priced), approximate. Unknown item → nil.
+-- Incomplete writs keep the current treatment: ScoreWrit net (coin − writ − materials)
+-- and that rank's writ rep through RepOf. Completed writs stay in the mean: money is
+-- the writ paper's market price only, reputation is 0. Skip-ticked writs stay out.
+-- A writ missing the price that treatment needs stays out of the money mean and sets
+-- approximate so the tip can insert ", approx. ". Reputation is the mean of the
+-- non-skipped writs of that rank (0 for completed). Returns rep, profit (nil when
+-- none are priced), approximate. Unknown item → nil.
 function ns.SealedWritExpected(itemID)
     local rank = ns.SealedWritRank(itemID)
     if not rank or not ns.WRITS then return nil end
     local base = ns.WRIT_REP and ns.WRIT_REP[rank]
     if not base then return nil end
-    local rep = ns.RepOf(base)
-    local total, n, approximate = 0, 0, false
+    local rankRep = ns.RepOf(base)
+    local moneyTotal, moneyN = 0, 0
+    local repTotal, repN = 0, 0
+    local approximate = false
+    local byWrit = ns.QuestsForWrits and ns.QuestsForWrits() or nil
     for _, order in ipairs(ns.WRITS) do
         if order.rank == rank then
             -- One bad score must not drop the whole line. Artisan hits items the
@@ -972,17 +977,36 @@ function ns.SealedWritExpected(itemID)
             if not ok or type(row) ~= "table" then
                 approximate = true
             elseif not row.skipped then
-                if row.sum ~= nil then
-                    total = total + row.sum
-                    n = n + 1
+                local done = ns.WritDone and ns.WritDone(order, byWrit)
+                if done then
+                    -- Completed: the opened writ cannot be turned in. Count the
+                    -- paper at its AH price; no coin, materials, or reputation.
+                    if row.writ and row.writ > 0 then
+                        moneyTotal = moneyTotal + row.writ
+                        moneyN = moneyN + 1
+                    else
+                        approximate = true
+                    end
+                    repN = repN + 1
                 else
-                    approximate = true
+                    if row.sum ~= nil then
+                        moneyTotal = moneyTotal + row.sum
+                        moneyN = moneyN + 1
+                    else
+                        approximate = true
+                    end
+                    repTotal = repTotal + (row.rep or rankRep)
+                    repN = repN + 1
                 end
             end
         end
     end
-    if n == 0 then return rep, nil, approximate end
-    return rep, total / n, approximate
+    local rep = rankRep
+    if repN > 0 then
+        rep = HalfEven(repTotal / repN)
+    end
+    if moneyN == 0 then return rep, nil, approximate end
+    return rep, moneyTotal / moneyN, approximate
 end
 
 -- Average Writs-tab Cost per rep for incomplete writs of a sealed-writ rank.
