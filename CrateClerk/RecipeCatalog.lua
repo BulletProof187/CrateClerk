@@ -1,7 +1,8 @@
 -- Merchant's Favor vendor recipes and Other rewards for the Recipes tab.
 -- Skills are live RequiredSkillRank. Leatherworking uses client ranks, not the old guide skills.
 -- level / slot / armor come from the crafted item when that field applies (Other uses the sold item).
--- armor holds Cloth/Leather/Mail/Plate, or the weapon type when the crafted item is a weapon.
+-- armor holds Cloth/Leather/Mail/Plate, the weapon type when the crafted item is a weapon,
+-- or Idol/Libram/Totem when the crafted item is a relic.
 -- Omitted (not sold on the live vendors): Schematic: Gnomish Army Knife,
 -- Schematic: Loot-A-Rang, Recipe: Disorienting Smog Potion, Pattern: Skirmisher's Mail Gauntlets.
 local ADDON, ns = ...
@@ -125,9 +126,9 @@ ns.RECIPE_CATALOG = {
         { id = 249890, name = "Recipe: Wicked Smoothie", skill = 250, rep = "Honored", faction = "both", level = 45, slot = nil, armor = nil },
     },
     Enchanting = {
-        { id = 249476, name = "Formula: Mystic Mushroom", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = nil },
-        { id = 249478, name = "Formula: Polished Driftwood Icon", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = nil },
-        { id = 249477, name = "Formula: Tenets of the Silver Hand", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = nil },
+        { id = 249476, name = "Formula: Mystic Mushroom", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = "Idol" },
+        { id = 249478, name = "Formula: Polished Driftwood Icon", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = "Totem" },
+        { id = 249477, name = "Formula: Tenets of the Silver Hand", skill = 130, rep = nil, faction = "both", level = 20, slot = "Relic", armor = "Libram" },
         { id = 249479, name = "Formula: Enchant Weapon - Insight", skill = 140, rep = nil, faction = "both", level = nil, slot = nil, armor = nil },
         { id = 249480, name = "Formula: Enchant Weapon - Recovery", skill = 140, rep = nil, faction = "both", level = nil, slot = nil, armor = nil },
         { id = 249481, name = "Formula: Enchant Weapon - Revelation", skill = 140, rep = nil, faction = "both", level = nil, slot = nil, armor = nil },
@@ -140,9 +141,9 @@ ns.RECIPE_CATALOG = {
         { id = 249503, name = "Formula: Enchant Necklace - Healing Power", skill = 210, rep = "Friendly", faction = "both", level = nil, slot = nil, armor = nil },
         { id = 249502, name = "Formula: Enchant Necklace - Spell Power", skill = 210, rep = "Friendly", faction = "both", level = nil, slot = nil, armor = nil },
         { id = 249496, name = "Formula: Enchant Necklace - Strength", skill = 210, rep = "Friendly", faction = "both", level = nil, slot = nil, armor = nil },
-        { id = 249494, name = "Formula: Libram of Invocation", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = nil },
-        { id = 249493, name = "Formula: Talons of Wrath", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = nil },
-        { id = 249495, name = "Formula: Totem of Ancestral Protection", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = nil },
+        { id = 249494, name = "Formula: Libram of Invocation", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = "Libram" },
+        { id = 249493, name = "Formula: Talons of Wrath", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = "Idol" },
+        { id = 249495, name = "Formula: Totem of Ancestral Protection", skill = 210, rep = "Friendly", faction = "both", level = 40, slot = "Relic", armor = "Totem" },
         { id = 249507, name = "Formula: Dreamstaff", skill = 220, rep = "Friendly", faction = "both", level = 45, slot = "Two-Hand", armor = "Staff" },
         { id = 249510, name = "Formula: Enchant Chest - Absorption", skill = 220, rep = "Friendly", faction = "both", level = nil, slot = nil, armor = nil },
         { id = 249506, name = "Formula: Radiant Staff", skill = 220, rep = "Friendly", faction = "both", level = 45, slot = "Two-Hand", armor = "Staff" },
@@ -163,9 +164,9 @@ ns.RECIPE_CATALOG = {
         { id = 249535, name = "Formula: Enchant Gloves - Natural Power", skill = 300, rep = "Honored", faction = "both", level = nil, slot = nil, armor = nil },
         { id = 274398, name = "Formula: Enchant Gloves - Superior Strength", skill = 300, rep = "Honored", faction = "both", level = nil, slot = nil, armor = nil },
         { id = 274393, name = "Formula: Enchant Off Hand - Wisdom", skill = 300, rep = "Honored", faction = "both", level = nil, slot = nil, armor = nil },
-        { id = 249529, name = "Formula: Idol of the Dream", skill = 300, rep = "Honored", faction = "both", level = 55, slot = "Relic", armor = nil },
-        { id = 249530, name = "Formula: Libram of Holy Alacrity", skill = 300, rep = "Honored", faction = "both", level = 55, slot = "Relic", armor = nil },
-        { id = 249532, name = "Formula: Totem of Thunder", skill = 300, rep = "Honored", faction = "both", level = 60, slot = "Relic", armor = nil },
+        { id = 249529, name = "Formula: Idol of the Dream", skill = 300, rep = "Honored", faction = "both", level = 55, slot = "Relic", armor = "Idol" },
+        { id = 249530, name = "Formula: Libram of Holy Alacrity", skill = 300, rep = "Honored", faction = "both", level = 55, slot = "Relic", armor = "Libram" },
+        { id = 249532, name = "Formula: Totem of Thunder", skill = 300, rep = "Honored", faction = "both", level = 60, slot = "Relic", armor = "Totem" },
     },
     Engineering = {
         { id = 264202, name = "Schematic: SAF-T Dynamite", skill = 25, rep = nil, faction = "both", level = nil, slot = nil, armor = nil },

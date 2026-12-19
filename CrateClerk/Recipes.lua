@@ -54,7 +54,7 @@ end
 
 local function LevelText(level)
     if not level then return "" end
-    return tostring(level) .. " lvl"
+    return "lvl " .. tostring(level)
 end
 
 local function ShowItemTip(owner, rec)
