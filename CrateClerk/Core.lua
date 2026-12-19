@@ -235,13 +235,28 @@ local function SlotStack(bag, slot)
     return 1
 end
 
+-- Soulbound writ deliveries cannot be handed in (Forever writ rule, reported).
+-- A missing or secret isBound flag still counts the stack.
+function ns.ContainerSlotBound(bag, slot)
+    if not (C_Container and C_Container.GetContainerItemInfo) then return false end
+    local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+    if not ok or type(info) ~= "table" then return false end
+    local bound = info.isBound
+    if issecretvalue and issecretvalue(bound) then return false end
+    return bound and true or false
+end
+
+local function SkipBoundDelivery(bag, slot, itemID)
+    return ns.writDeliveryByID and ns.writDeliveryByID[itemID] and ns.ContainerSlotBound(bag, slot)
+end
+
 local function CountInContainers(bagList, itemID)
     itemID = tonumber(itemID)
     if not itemID or not bagList then return 0 end
     local total = 0
     for _, bag in ipairs(bagList) do
         for slot = 1, SlotCount(bag) do
-            if SlotItem(bag, slot) == itemID then
+            if SlotItem(bag, slot) == itemID and not SkipBoundDelivery(bag, slot, itemID) then
                 total = total + SlotStack(bag, slot)
             end
         end
@@ -601,6 +616,7 @@ end
 
 -- Count item stacks inside container slots only. Equipped bags, bank-tab bags,
 -- and worn gear are inventory slots, so they stay out of this sum.
+-- Soulbound writ delivery stacks stay out: those copies cannot be handed in.
 -- Bank tab grids return 0 slots while the banker is closed (in game 19 Dec 2026).
 function ns.CountStock(itemID, withBank)
     if not itemID then return 0, 0, 0 end
@@ -1118,7 +1134,7 @@ function ns.WalkBags()
     for _, bag in ipairs(ns.PlayerBagList()) do
         for slot = 1, SlotCount(bag) do
             local itemID = SlotItem(bag, slot)
-            if itemID then
+            if itemID and not SkipBoundDelivery(bag, slot, itemID) then
                 local stack = SlotStack(bag, slot)
                 local entry = held[itemID]
                 if not entry then

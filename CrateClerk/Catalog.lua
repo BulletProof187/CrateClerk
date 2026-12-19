@@ -375,6 +375,7 @@ local RAW = {
 ns.WRITS = {}
 ns.writByTitle = {}
 ns.writByItemID = {}
+ns.writDeliveryByID = {}
 ns.crateByID = {}
 ns.crateByName = {}
 local professions = { "Alchemy", "Blacksmithing", "Engineering", "Leatherworking", "Tailoring" }
@@ -396,6 +397,7 @@ for _, trade in ipairs(professions) do
             ns.WRITS[#ns.WRITS + 1] = order
             ns.writByTitle[order.title] = order
             if order.staticID then ns.writByItemID[order.staticID] = order end
+            if order.item then ns.writDeliveryByID[order.item] = true end
         end
     end
 end

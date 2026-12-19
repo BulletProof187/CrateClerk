@@ -240,7 +240,11 @@ local function FindBankStack(itemID)
         for slot = 1, BagSlotCount(bag) do
             local id, count, locked = SlotDetail(bag, slot)
             if id == itemID and count and count > 0 and not locked then
-                return bag, slot, count
+                local skipBound = ns.writDeliveryByID and ns.writDeliveryByID[itemID]
+                    and ns.ContainerSlotBound and ns.ContainerSlotBound(bag, slot)
+                if not skipBound then
+                    return bag, slot, count
+                end
             end
         end
     end
@@ -253,7 +257,11 @@ local function FindBagDest(itemID, take)
         for slot = 1, BagSlotCount(bag) do
             local id, count, locked = SlotDetail(bag, slot)
             if id == itemID and not locked and count and (count + take) <= maxStack then
-                return bag, slot
+                local skipBound = ns.writDeliveryByID and ns.writDeliveryByID[itemID]
+                    and ns.ContainerSlotBound and ns.ContainerSlotBound(bag, slot)
+                if not skipBound then
+                    return bag, slot
+                end
             end
         end
     end
