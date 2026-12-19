@@ -441,6 +441,123 @@ function ns.ExpectedValueText(qty, unit, profit, approximate)
     return format("%s %s %s", qty, unit, money)
 end
 
+-- Standard item-name quality ids used for rank bands (Poor gray … Legendary orange).
+-- Live RGB from C_Item.GetItemQualityColor; hex fallback matches the usual name colors.
+local RANK_QUALITY_HEX = {
+    [0] = "9d9d9d",
+    [1] = "ffffff",
+    [2] = "1eff00",
+    [3] = "0070dd",
+    [4] = "a335ee",
+    [5] = "ff8000",
+}
+-- Best band first: orange, purple, blue, green, white, gray.
+local RANK_BAND_QUALITY = { 5, 4, 3, 2, 1, 0 }
+
+local function QualityMarkup(quality)
+    quality = tonumber(quality)
+    if not quality then return "|cffffffff" end
+    if C_Item and C_Item.GetItemQualityColor then
+        local r, g, b = C_Item.GetItemQualityColor(quality)
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return format("|cff%02x%02x%02x",
+                floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5))
+        end
+    end
+    local hex = RANK_QUALITY_HEX[quality]
+    if hex then return "|cff" .. hex end
+    local data = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    if data and data.hex then return data.hex end
+    return "|cffffffff"
+end
+
+local function OrdinalBest(n)
+    n = tonumber(n) or 0
+    local mod100 = n % 100
+    if mod100 >= 11 and mod100 <= 13 then return tostring(n) .. "th" end
+    local mod10 = n % 10
+    if mod10 == 1 then return tostring(n) .. "st" end
+    if mod10 == 2 then return tostring(n) .. "nd" end
+    if mod10 == 3 then return tostring(n) .. "rd" end
+    return tostring(n) .. "th"
+end
+
+-- Split n ranked rows as evenly as possible into six bands. Position 1 is best.
+local function RankBandQuality(pos, n)
+    if not pos or not n or n < 1 then return 1 end
+    local base = floor(n / 6)
+    local extra = n % 6
+    local cursor = 0
+    for band = 1, 6 do
+        local size = base + ((band <= extra) and 1 or 0)
+        cursor = cursor + size
+        if pos <= cursor then return RANK_BAND_QUALITY[band] end
+    end
+    return 0
+end
+
+local function BuildRankMap(entries)
+    table.sort(entries, function(a, b)
+        if a.each ~= b.each then return a.each < b.each end
+        return a.key < b.key
+    end)
+    local n = #entries
+    local map = {}
+    local rank = 1
+    local firstPos = 1
+    for i = 1, n do
+        if i > 1 and entries[i].each ~= entries[i - 1].each then
+            rank = i
+            firstPos = i
+        end
+        map[entries[i].key] = {
+            rank = rank,
+            quality = RankBandQuality(firstPos, n),
+        }
+    end
+    return map
+end
+
+local function ShowRankOn()
+    return not ns.db or ns.db.tipRank ~= false
+end
+
+-- Competition rank by Per favor (crates) or Cost per rep (writs), lowest = 1st.
+-- Skip-ticked rows already have each = nil and stay out of the pool.
+function ns.RankSuffix(kind, key)
+    if not ShowRankOn() or key == nil then return "" end
+    local entries = {}
+    if kind == "crate" then
+        if not ns.CRATES then return "" end
+        for _, crate in ipairs(ns.CRATES) do
+            local row = ns.ScoreCrate(crate)
+            if row.each then
+                entries[#entries + 1] = { key = crate.id, each = row.each }
+            end
+        end
+    elseif kind == "writ" then
+        if not ns.WRITS then return "" end
+        for _, order in ipairs(ns.WRITS) do
+            local row = ns.ScoreWrit(order)
+            local writKey = ns.WritKey(order)
+            if row.each and writKey then
+                entries[#entries + 1] = { key = writKey, each = row.each }
+            end
+        end
+    else
+        return ""
+    end
+    if #entries == 0 then return "" end
+    local info = BuildRankMap(entries)[key]
+    if not info then return "" end
+    return " " .. QualityMarkup(info.quality) .. "(" .. OrdinalBest(info.rank) .. " best)|r"
+end
+
+function ns.WithRank(text, kind, key)
+    text = text or ""
+    return text .. ns.RankSuffix(kind, key)
+end
+
 function ns.Grouped(n)
     local s = tostring(floor((tonumber(n) or 0) + 0.5))
     local out, i = "", #s

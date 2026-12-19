@@ -559,7 +559,11 @@ local function AddWritPriceDoubleLine(tip, order)
     -- was not found (ahGapItem); both missing uses the shared "neither" line.
     if ns.db and ns.db.tipReward and ns.ScoreWrit and ns.NetRewardText then
         local row = ns.ScoreWrit(order)
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGapItem), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.rep, "rep", row.sum, row.ahGapItem)
+        if ns.WithRank then
+            rewardText = ns.WithRank(rewardText, "writ", writID)
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
     end
 end
 

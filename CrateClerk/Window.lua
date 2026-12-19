@@ -197,7 +197,11 @@ local function AddCrateTip(tip, row, fromItem)
     if reward then
         -- Profit = coin − (empty + fill) = −row.net (tab Net is cost-signed).
         local profit = row.net ~= nil and -row.net or nil
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit)
+        if ns.WithRank and row.crate then
+            rewardText = ns.WithRank(rewardText, "crate", row.crate.id)
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
         -- Same figure as the Crates Per favor column (gated by tipReward).
         tip:AddDoubleLine("Per favor", (row.net and not row.favor) and UNKNOWN or Money(row.each), 1, 0.82, 0, 1, 1, 1)
     end
@@ -241,7 +245,11 @@ local function AddWritTip(tip, row, fromItem)
     -- Money = Writs Net profit (coin − writ − materials). Signed Coins(..., asProfit).
     -- Show for every writ tip when reward is on (incomplete and completed).
     if reward then
-        tip:AddDoubleLine("Net reward", ns.NetRewardText(row.rep, "rep", row.sum, row.ahGap), 1, 0.82, 0, 1, 1, 1)
+        local rewardText = ns.NetRewardText(row.rep, "rep", row.sum, row.ahGap)
+        if ns.WithRank and row.order then
+            rewardText = ns.WithRank(rewardText, "writ", ns.WritKey(row.order))
+        end
+        tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
     end
     local writCost = row.writID and ns.Coins(row.writ) or "|cff808080writ not found yet|r"
     local itemCost = row.materials and ns.Coins(row.materials) or "|cff808080no price|r"
@@ -323,6 +331,24 @@ local function OnItemTip(tip, itemID, itemName)
     -- A sealed writ is not that writ order, even if a bag scan mapped the same id.
     if itemID and (sealed or not order) and ns.AddRequiredWritTip then
         ns.AddRequiredWritTip(tip, itemID)
+    end
+
+    -- Fill materials: same crate Net reward (and rank) as the crate item tip.
+    local fillCrates = itemID and ns.crateFillByID and ns.crateFillByID[itemID]
+    if fillCrates and db and db.tipReward and not (itemID and ns.crateByID[itemID]) then
+        for _, crate in ipairs(fillCrates) do
+            local row = ns.ScoreCrate(crate)
+            tip:AddLine(" ")
+            tip:AddLine("CrateClerk", 0.77, 0.63, 0.35)
+            local profit = row.net ~= nil and -row.net or nil
+            local rewardText = ns.NetRewardText(row.favor or UNKNOWN, "Favor", profit)
+            if ns.WithRank then
+                rewardText = ns.WithRank(rewardText, "crate", crate.id)
+            end
+            local link = (ns.ItemLink and ns.ItemLink(crate.id, crate.fullName)) or crate.fullName
+            tip:AddDoubleLine(tostring(link), "", 1, 0.92, 0.45, 1, 1, 1)
+            tip:AddDoubleLine("Net reward", rewardText, 1, 0.82, 0, 1, 1, 1)
+        end
     end
 
     if db and (db.tipReward or db.tipPrices or db.tipMath or IsShiftKeyDown()) then
@@ -542,7 +568,7 @@ local function CreateOptions()
     local panel = CreateFrame("Frame", "CrateClerkOptions", UIParent, "BasicFrameTemplateWithInset")
     -- Categories stacked top-to-bottom with thin horizontal dividers between them.
     local INNER_W = 312
-    panel:SetSize(340, 700)
+    panel:SetSize(340, 724)
     panel:SetFrameStrata("HIGH")
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
@@ -653,6 +679,17 @@ local function CreateOptions()
     panel.tipPrices = MakeCheck(panel, "Show prices", 160, y, function(on) ns.db.tipPrices = on end)
     y = y - 24
     panel.tipMath = MakeCheck(panel, "Always show the maths", 12, y, function(on) ns.db.tipMath = on end)
+    y = y - 24
+    panel.tipRank = MakeCheck(panel, "Show rank", 12, y, function(on) ns.db.tipRank = on end)
+    panel.tipRank:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Show rank", 1, 1, 1)
+        GameTooltip:AddLine("Adds the rank on crate and writ tooltips based on their relative value.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.tipRank:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
     y = y - 28
 
     AddDivider()
@@ -988,6 +1025,9 @@ function ns.SyncOptions()
     panel.tipReward:SetChecked(db.tipReward)
     panel.tipPrices:SetChecked(db.tipPrices)
     panel.tipMath:SetChecked(db.tipMath)
+    if panel.tipRank then
+        panel.tipRank:SetChecked(db.tipRank ~= false)
+    end
     if panel.tintBagBank then
         panel.tintBagBank:SetChecked(db.tintBagBank ~= false)
     end

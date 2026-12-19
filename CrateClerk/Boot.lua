@@ -12,6 +12,7 @@ local function Fresh()
         tipReward = true,
         tipPrices = false,
         tipMath = false,
+        tipRank = true,
         tipAnyIncompleteWrit = false,
         tintBagBank = true,
         highlightCompletedWrits = false,
